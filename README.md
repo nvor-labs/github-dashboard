@@ -468,9 +468,9 @@ seen updating. Adding `?show=problem`, `?show=failed`, `?show=empty`, `?show=loa
 stream is down) to the address holds the demo in a state the script never reaches.
 The Preview workflow publishes it to GitHub Pages from the `gh-pages` branch:
 
-- each pull request's at `https://nvorkinn.github.io/github-dashboard/pr-<number>/`, linked from the pull request as
+- each pull request's at `https://nvor-labs.github.io/github-dashboard/pr-<number>/`, linked from the pull request as
   a deployment ("View deployment"), and removed when the pull request closes;
-- main's at `https://nvorkinn.github.io/github-dashboard/`.
+- main's at `https://nvor-labs.github.io/github-dashboard/`.
 
 When the page learns something new to show, give the demo sample data for it, so the preview shows it too. Pull
 requests from forks get no preview.
@@ -482,12 +482,13 @@ Release workflow (Actions > Release) and pick the bump: patch, minor or major. I
 version after the latest `v*` tag (with no tag yet, patch gives `v0.0.1` and minor `v0.1.0`), builds the image for
 amd64, starts it to check it serves the page, and then publishes:
 
-- the image, as `ghcr.io/nvorkinn/github-dashboard:<tag>` (the tag as it is, `v` included) and `:latest`;
+- the image, as `ghcr.io/nvor-labs/github-dashboard:<tag>` (the tag as it is, `v` included) and `:latest`;
 - a GitHub Release for the tag, with the image's digest and the notes GitHub generates.
 
 Then it opens a pull request in [cluster](https://github.com/nvor-labs/cluster) that moves the home server to the
-release, and merging that is the deploy. It needs the repository secret `CLUSTER_BUMP_TOKEN`: a fine-grained token with
-`nvor-labs` as its resource owner, for `nvor-labs/cluster`, with _Contents_ and _Pull requests: read and write_.
+release, and merging that is the deploy. It uses the nvor-labs organization secret `COUNTDOWN_API_BUMP_TOKEN`: a
+fine-grained token with `nvor-labs` as its resource owner, for `nvor-labs/cluster`, with _Contents_ and _Pull requests:
+read and write_.
 
 Pushing a `v*` tag by hand does the same for that tag.
 
