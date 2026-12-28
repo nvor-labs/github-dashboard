@@ -95,13 +95,28 @@ What each write is for (reading needs only read access to the same):
 | Secrets            | Copying secrets (Workspace → select a repository → Settings)                              |
 | Workflows          | Copying secrets (the branch it pushes holds a workflow file)                              |
 
-### Accepting screenshots
+### Reviewing and accepting screenshots
 
 A pull request that changes how something looks can fail its screenshot tests on purpose. In a repository with
-`.github/workflows/accept-screenshots.yml` on its default branch, the page shows **Accept screenshots** on such a pull
-request, in the list and in the review, once CI's latest finished run of `tests.yml` for its head commit has an
-unexpired `new-screenshots` artifact. The page asks only for a pull request with a failed check, and remembers which
-repositories have the workflow. After a confirmation it puts the `accept-screenshots` label on the pull request, which
+`.github/workflows/accept-screenshots.yml` on its default branch, the page shows **Review screenshots** on such a pull
+request, in the list (also on a phone) and in the review, once CI's latest finished run of `tests.yml` for its head
+commit has an unexpired `new-screenshots` artifact, or a `visual-screenshots` one, which can only be looked at. The page
+asks only for a pull request with a failed check, and remembers which repositories have the workflow.
+
+The button opens each screenshot that differs beside its baseline, with swipe, onion skin and CI's own difference image
+as other ways to compare. Nothing is read for this until it is opened:
+
+- What differs comes from the comment CI keeps on the pull request: by `github-actions[bot]`, starting with
+  `<!-- playwright-screenshots -->`, as the-max-mix's `scripts/screenshot-comment.ts` writes it.
+- The images it links to on raw.githubusercontent.com are read through api.github.com instead, so the content security
+  policy stays as it is and private repositories work. Only images of the pull request's own repository are, at a commit
+  or on `gh-pages`.
+- The comment comes up to a minute after the tests (`e2e-publish.yml`). Until it is of the head's latest run, the page
+  waits for it while that workflow is at it, or else says that the screenshots are out of date, and accepts nothing.
+- A repository without such a comment has nothing to show there, but its screenshots can still be accepted.
+
+**Accept screenshots**, in the same dialog, is for the commit whose screenshots are shown: if another arrives meanwhile
+they have to be read again first. After a confirmation it puts the `accept-screenshots` label on the pull request, which
 starts that workflow: it commits CI's images to the branch as the references and takes the label off again. If the
 branch got new commits since the page read the pull request, the label isn't added and the page reads it again.
 Pull requests from forks are left out. The label is the issue endpoint's `POST .../issues/{number}/labels`, which GitHub
