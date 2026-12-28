@@ -67,12 +67,12 @@
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }
-.shot-pane + .shot-pane {
-  border-left: 1px solid var(--review-border);
-}
 .shot-pane {
   overflow: hidden;
   padding: 10px 12px;
+}
+.shot-pane + .shot-pane {
+  border-left: 1px solid var(--review-border);
 }
 .shot-panes > .review-image-note {
   place-self: start center;
@@ -166,7 +166,7 @@
 }
 .shot-slider input {
   flex: 0 1 26rem;
-  min-width: 8rem;
+  min-width: 6rem;
   accent-color: var(--review-purple);
 }
 @media (pointer: coarse) {
@@ -197,5 +197,24 @@
   .shot-pane .shot-canvas {
     container-type: inline-size;
     flex: none;
+  }
+}
+
+/* A phone keeps its height for the images: Previous and Next do for the list, and Accept comes before the links. */
+@media (max-width: 520px) {
+  .shots-several {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .shots-list {
+    display: none;
+  }
+  .screenshot-review .review-merge {
+    order: -1;
+  }
+  .shot-slider > :not(fieldset) {
+    flex-shrink: 1;
+  }
+  .shot-slider input {
+    flex-basis: 10rem;
   }
 }

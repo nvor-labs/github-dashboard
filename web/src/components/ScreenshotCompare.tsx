@@ -219,10 +219,10 @@ export function ScreenshotCompare({
       <figcaption class="shot-label">{label}</figcaption>
       {states[side].status === "loaded" ? (
         <>
+          <p class="review-image-meta">{about(side)}</p>
           <Stage sizes={[sizes[side]]} fit={fit}>
             {draw(side)}
           </Stage>
-          <p class="review-image-meta">{about(side)}</p>
         </>
       ) : (
         <p class="review-image-note">{note(side)}</p>
