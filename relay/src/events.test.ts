@@ -273,3 +273,17 @@ test("the hub knows since when nobody has listened", () => {
   second();
   expect(hub.idleSince()).toBe(4000);
 });
+
+test("the hub tells when the first listener comes and the last one leaves", () => {
+  const hub = createHub();
+  const told: number[] = [];
+  hub.onOccupancy(() => told.push(hub.listeners()));
+
+  const first = hub.subscribe(() => {});
+  const second = hub.subscribe(() => {});
+  first();
+  second();
+  second();
+
+  expect(told).toEqual([1, 0]);
+});

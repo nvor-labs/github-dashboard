@@ -416,6 +416,14 @@ curl -s http://<victorialogs>:9428/select/logsql/query --data-urlencode 'query=_
 npm run analyse -- telemetry.ndjson
 ```
 
+## Presence
+
+With `MQTT_URL` set, such as `mqtt://devi-mqtt:1883`, the relay publishes on that broker whether the dashboard is open,
+as `true` or `false` on `github-dashboard/watching`. [Devi](https://github.com/nvor-labs/devi) keeps its notifications
+off the phone meanwhile. Open means that a page has had `/api/events` open within the last 30 seconds, as for Telegram
+below. The message is retained, so a subscriber gets the current one at once, and the broker publishes `false` itself
+if the relay disappears. Without `MQTT_URL` nothing is published.
+
 ## Telegram
 
 When nobody is looking at the dashboard, the relay sends a short message to a Telegram chat about the webhooks that

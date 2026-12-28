@@ -2,6 +2,8 @@ import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import type { AppConfig, AuthConfig, TelegramConfig } from "./config.ts";
 import { readAppConfig, readAuthConfig, readTelegramConfig, readWebhookSecret } from "./config.ts";
+import { createHub } from "./events.ts";
+import { publishPresence } from "./presence.ts";
 import { createTelemetry, telemetryEnabled } from "./telemetry.ts";
 
 const port = Number(process.env.PORT ?? "8080");
@@ -26,7 +28,22 @@ const closing = new AbortController();
 
 const telemetry = telemetryEnabled(process.env) ? createTelemetry() : undefined;
 
-const app = createApp({ staticRoot, auth, webhookSecret, telegram, githubApp, closing: closing.signal, telemetry });
+const hub = createHub();
+const mqttUrl = process.env.MQTT_URL;
+if (mqttUrl) {
+  publishPresence({ url: mqttUrl, hub, closing: closing.signal });
+}
+
+const app = createApp({
+  staticRoot,
+  auth,
+  webhookSecret,
+  telegram,
+  githubApp,
+  hub,
+  closing: closing.signal,
+  telemetry,
+});
 const server = serve({ fetch: app.fetch, port }, (info) => {
   console.log(`relay listening on :${info.port}`);
   console.log(auth ? `sign-in set up for ${auth.publicOrigin}` : "sign-in not configured: its endpoints answer 503");
@@ -45,6 +62,9 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
   );
   console.log(
     telemetry ? "telemetry on: one JSON line per request answered and sent (TELEMETRY=off stops it)" : "telemetry off",
+  );
+  console.log(
+    mqttUrl ? "presence set up: published over MQTT" : "presence not configured: nobody is told whether a page is open",
   );
   // Whether it is set up, and never the token.
   console.log(
