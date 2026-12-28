@@ -60,7 +60,7 @@ export type Hub = {
   listeners(): number;
   /**
    * When the last listener left (`Date.now()`), or the hub was made if nobody has listened yet; nothing while
-   * someone listens. The Telegram notices use it to stay quiet while a page is open and just after.
+   * someone listens. `beingWatched` tells from it whether a page is open or was just now.
    */
   idleSince(): number | undefined;
 };
@@ -115,6 +115,15 @@ export function createHub(): Hub {
     listeners: () => listeners.size,
     idleSince: () => idleSince,
   };
+}
+
+/** How long after the last page leaves the dashboard still counts as watched, so a reload or a brief reconnect does. */
+export const QUIET_MS = 30_000;
+
+/** Whether a page is connected to /api/events, or was within the last `QUIET_MS`. */
+export function beingWatched(hub: Hub): boolean {
+  const since = hub.idleSince();
+  return since === undefined || Date.now() - since < QUIET_MS;
 }
 
 // A page that stops reading (a sleeping laptop behind a proxy that keeps the connection) would otherwise have its

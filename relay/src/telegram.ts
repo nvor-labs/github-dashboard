@@ -1,13 +1,12 @@
 import type { TelegramConfig } from "./config.ts";
 import type { Hub } from "./events.ts";
+import { beingWatched } from "./events.ts";
 import type { IsRelease, Notice } from "./notices.ts";
 import { noticeFrom } from "./notices.ts";
 import type { OnWebhook } from "./webhook.ts";
 
 const API = "https://api.telegram.org";
 const TIMEOUT_MS = 10_000;
-/** How long after the last page leaves the notices stay quiet, so a reload or a brief reconnect sends nothing. */
-export const QUIET_MS = 30_000;
 /** At most this many notices are remembered as sent. */
 export const MAX_SENT = 500;
 /** And none for longer than this. */
@@ -15,8 +14,7 @@ export const SENT_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Sends a notice to the Telegram chat for each webhook that needs attention (see notices.ts), while nobody is
- * watching the dashboard: only when no page has been connected to /api/events for the last `QUIET_MS`. An open
- * page shows the same thing already.
+ * watching the dashboard (see `beingWatched` in events.ts). An open page shows the same thing already.
  *
  * Sending is best-effort: it never holds up or fails the webhook's answer, and a failure is logged with its status
  * and nothing else, since the request's URL holds the bot token and its body the notice.
@@ -42,7 +40,7 @@ export function telegramNotifier(options: {
 
   return async (kind, payload, delivery) => {
     const notice = noticeFrom(kind, payload, delivery, dashboard, options.isRelease);
-    if (!notice || !nobodyWatching(hub) || sent.has(notice.key)) {
+    if (!notice || beingWatched(hub) || sent.has(notice.key)) {
       return;
     }
     // Marked before sending, so a repeat arriving meanwhile isn't sent too; forgotten again if the send fails, so
@@ -54,11 +52,6 @@ export function telegramNotifier(options: {
       console.warn(`telegram notice not sent: ${failure}`);
     }
   };
-}
-
-function nobodyWatching(hub: Hub): boolean {
-  const since = hub.idleSince();
-  return since !== undefined && Date.now() - since >= QUIET_MS;
 }
 
 /** Sends one notice, and says why it failed, by status or kind of error only, or nothing if it went. */

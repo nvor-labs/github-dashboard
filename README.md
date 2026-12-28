@@ -438,6 +438,8 @@ goes by the workflow's name: one that says release, promote or deploy.
 
 It stays quiet while a page is open: a message goes only when no page has had `/api/events` open for the last 30
 seconds, so a reload, a brief reconnect or a restart of the relay sends nothing. An open page shows it already.
+`GET /api/watching` answers the same question for other apps, as `{"watching":true}` or `{"watching":false}`:
+[Devi](https://github.com/nvor-labs/devi) asks it before it notifies the phone.
 
 Each message goes once. A webhook GitHub delivers again, a second failed check on the same commit, or a release
 asking for the same review again, send nothing more. For that the relay remembers which messages it sent (what they were

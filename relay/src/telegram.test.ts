@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp } from "./app.ts";
 import type { AuthConfig, TelegramConfig } from "./config.ts";
 import { webhookSignature } from "./crypto.ts";
-import { createHub } from "./events.ts";
-import { MAX_SENT, QUIET_MS, SENT_MS, sentKeys } from "./telegram.ts";
+import { createHub, QUIET_MS } from "./events.ts";
+import { MAX_SENT, SENT_MS, sentKeys } from "./telegram.ts";
 
 const SECRET = "webhook-secret";
 const TOKEN = "123456:bot-token-SECRET";
