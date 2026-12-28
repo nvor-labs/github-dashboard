@@ -1,5 +1,5 @@
 import type { Auth } from "../auth.ts";
-import type { ChangedFile, FileImage, FileSide, PullRequest, ReadImage } from "../model.ts";
+import type { ChangedFile, FileImage, FileSide, PullRequest, ReadImage, RepoImageRef } from "../model.ts";
 import { GitHubError } from "./api.ts";
 
 /** Images larger than this are left to GitHub: they would be slow to read and heavy to hold as a `data:` address. */
@@ -52,27 +52,58 @@ function dataUrl(blob: Blob): Promise<string> {
 }
 
 /**
+ * Reads images kept in repositories from GitHub's API, at a commit or on a branch, each once. They are handed over as
+ * `data:` addresses, which the page's content security policy lets an `<img>` show.
+ */
+export function createRepoImageReader(auth: Auth): (ref: RepoImageRef) => Promise<FileImage> {
+  const images = new Map<string, Promise<FileImage>>();
+
+  async function read({ repo, ref, path }: RepoImageRef): Promise<FileImage> {
+    const type = imageType(path);
+    if (!type) throw new Error("This file isn't an image.");
+    const address = contentsPath(repo, path, ref);
+    const response = await auth.github(address, { headers: { Accept: "application/vnd.github.raw" } });
+    if (!response.ok) throw new GitHubError(address, response.status, undefined);
+    const length = Number(response.headers.get("content-length") ?? 0);
+    if (length > MAX_IMAGE_BYTES) throw new ImageTooLargeError();
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > MAX_IMAGE_BYTES) throw new ImageTooLargeError();
+    // GitHub sends raw files as plain bytes; the type comes from the name so the browser decodes them as an image.
+    return { url: await dataUrl(new Blob([bytes], { type })), bytes: bytes.byteLength };
+  }
+
+  return (wanted) => {
+    const key = `${wanted.repo}@${wanted.ref}:${wanted.path}`;
+    let image = images.get(key);
+    if (!image) {
+      image = read(wanted);
+      images.set(key, image);
+      image.catch(() => images.delete(key));
+    }
+    return image;
+  };
+}
+
+/**
  * Reads changed images from GitHub, kept in memory by commit. The "before" side is the file at the commit the pull
  * request branched from (the merge base), as GitHub's own diff compares, and the "after" side the file at its head.
- * Images are handed over as `data:` addresses, which the page's content security policy lets an `<img>` show.
  */
 export function createImageReader(auth: Auth): ReadImage {
   const bases = new Map<string, Promise<string>>();
-  const images = new Map<string, Promise<FileImage>>();
-
-  async function get(path: string, accept?: string): Promise<Response> {
-    const response = await auth.github(path, accept ? { headers: { Accept: accept } } : undefined);
-    if (!response.ok) throw new GitHubError(path, response.status, undefined);
-    return response;
-  }
+  const readImage = createRepoImageReader(auth);
 
   function mergeBase(pull: PullRequest): Promise<string> {
     const key = `${pull.repo}#${pull.number}@${pull.sha}`;
     let base = bases.get(key);
     if (!base) {
       const ref = pull.base.split("/").map(encodeURIComponent).join("/");
-      base = get(`repos/${pull.repo}/compare/${ref}...${pull.sha}?per_page=1`)
-        .then((response) => response.json())
+      const path = `repos/${pull.repo}/compare/${ref}...${pull.sha}?per_page=1`;
+      base = auth
+        .github(path)
+        .then((response) => {
+          if (!response.ok) throw new GitHubError(path, response.status, undefined);
+          return response.json();
+        })
         .then((body: { merge_base_commit?: { sha?: unknown } }) => {
           const sha = body?.merge_base_commit?.sha;
           if (typeof sha !== "string") throw new Error("GitHub didn't say where this pull request branched from.");
@@ -84,28 +115,9 @@ export function createImageReader(auth: Auth): ReadImage {
     return base;
   }
 
-  async function read(pull: PullRequest, file: ChangedFile, side: FileSide): Promise<FileImage> {
-    const type = imageType(file.path);
-    if (!type) throw new Error("This file isn't an image.");
+  return async (pull, file, side) => {
+    if (!imageType(file.path)) throw new Error("This file isn't an image.");
     const ref = side === "before" ? await mergeBase(pull) : pull.sha;
-    const path = side === "before" ? (file.previousPath ?? file.path) : file.path;
-    const response = await get(contentsPath(pull.repo, path, ref), "application/vnd.github.raw");
-    const length = Number(response.headers.get("content-length") ?? 0);
-    if (length > MAX_IMAGE_BYTES) throw new ImageTooLargeError();
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength > MAX_IMAGE_BYTES) throw new ImageTooLargeError();
-    // GitHub sends raw files as plain bytes; the type comes from the name so the browser decodes them as an image.
-    return { url: await dataUrl(new Blob([bytes], { type })), bytes: bytes.byteLength };
-  }
-
-  return (pull, file, side) => {
-    const key = `${pull.repo}#${pull.number}@${pull.sha}:${side}:${file.previousPath ?? ""}:${file.path}`;
-    let image = images.get(key);
-    if (!image) {
-      image = read(pull, file, side);
-      images.set(key, image);
-      image.catch(() => images.delete(key));
-    }
-    return image;
+    return readImage({ repo: pull.repo, ref, path: side === "before" ? (file.previousPath ?? file.path) : file.path });
   };
 }
