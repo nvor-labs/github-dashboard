@@ -612,3 +612,39 @@ test("an open review asks again when the run finishes after its screenshot job f
   view.rerender(review(finished));
   expect(await screen.findByRole("button", { name: "Accept screenshots" })).toBeTruthy();
 });
+
+test("opens the screenshots over the review, and Escape and Alt with the arrows stay with them", async () => {
+  const initial = pull({ checks: [{ name: "visual", state: "failed", url: undefined }] });
+  const close = vi.fn();
+  render(
+    <ActionsContext.Provider
+      value={{
+        files: async () => ({ files: [file, { ...file, path: "src/other.ts" }], truncated: false }),
+        screenshots: {
+          read: async () => ({ status: "unavailable", reason: "None were published." }),
+          image: vi.fn(),
+        },
+        pulls: {
+          setAutoMerge: vi.fn(),
+          merge: vi.fn(),
+          updateBranch: vi.fn(),
+          requestRebase: vi.fn(),
+          screenshots: async () => "new",
+          acceptScreenshots: vi.fn(),
+        },
+      }}
+    >
+      <PullReview initial={initial} pulls={[initial]} onClose={close} />
+    </ActionsContext.Provider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
+  await screen.findByText("None were published.");
+  const [review, screenshots] = screen.getAllByRole("dialog") as [HTMLElement, HTMLElement];
+  const open = () => review.querySelector(".review-file[aria-current]")?.getAttribute("title");
+  expect(open()).toBe("src/example.ts");
+  fireEvent.keyDown(screenshots, { key: "ArrowDown", altKey: true });
+  expect(open()).toBe("src/example.ts");
+  fireEvent(screenshots, new Event("cancel", { cancelable: true, bubbles: true }));
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+  expect(close).not.toHaveBeenCalled();
+});

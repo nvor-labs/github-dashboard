@@ -12,6 +12,7 @@ import {
   AutoMergeButton,
   ClosePullButton,
   ConfirmButton,
+  ReviewScreenshotsButton,
   reasonOf,
   useAction,
   useActions,
@@ -24,6 +25,7 @@ import { Icon } from "./Icon.tsx";
 import { BinaryNote, ImageDiff, isBinary } from "./ImageDiff.tsx";
 import { PullInfo } from "./PullInfo.tsx";
 import { ReviewChecks, withWorkflows } from "./ReviewChecks.tsx";
+import { ScreenshotReview } from "./ScreenshotReview.tsx";
 import "diff2html/bundles/css/diff2html.min.css";
 
 import "./PullReview.css";
@@ -437,9 +439,11 @@ export function PullReview({
   const [filter, setFilter] = useState("");
   const [done, setDone] = useState("");
   const [showInfo, setShowInfo] = useState(false);
+  const [showScreenshots, setShowScreenshots] = useState(false);
   // Auto-merge as last turned on or off here, until the review is read again.
   const [autoMerge, setAutoMerge] = useState<boolean>();
   const action = useAction();
+  const accepting = useAction();
   const key = `${current.repo}#${current.number}`;
   const ordered = useMemo(() => (files ? treeOrder(files.files) : []), [files]);
   const index = Math.max(
@@ -635,19 +639,24 @@ export function PullReview({
               <Icon name="refresh" /> {action.busy === "rebase" ? "Asking…" : "Rebase"}
             </button>
           )}
-          {actions?.pulls?.acceptScreenshots && screenshots.state !== "none" && (
-            <AcceptScreenshotsButton
-              state={screenshots.state}
-              busy={action.busy === "screenshots"}
-              disabled={!fresh || action.busy !== undefined || !!done}
-              onAccept={() =>
-                action.run("screenshots", async () => {
-                  await actions.pulls?.acceptScreenshots?.(pull);
-                  screenshots.started();
-                })
-              }
-            />
-          )}
+          {actions?.screenshots
+            ? screenshots.state !== "none" && (
+                <ReviewScreenshotsButton state={screenshots.state} onOpen={() => setShowScreenshots(true)} />
+              )
+            : actions?.pulls?.acceptScreenshots &&
+              (screenshots.state === "new" || screenshots.state === "accepting") && (
+                <AcceptScreenshotsButton
+                  state={screenshots.state}
+                  busy={accepting.busy !== undefined}
+                  disabled={!fresh || action.busy !== undefined || !!done}
+                  onAccept={() =>
+                    accepting.run("screenshots", async () => {
+                      await actions.pulls?.acceptScreenshots?.(pull);
+                      screenshots.started();
+                    })
+                  }
+                />
+              )}
           {actions?.pulls && (pull.autoMerge || (!pull.draft && actions.pulls.autoMergeAllowed?.(pull) !== false)) && (
             <AutoMergeButton
               pull={pull}
@@ -749,9 +758,9 @@ export function PullReview({
           ×
         </button>
       </header>
-      {(problem || action.problem) && (
+      {(problem || action.problem || accepting.problem) && (
         <p role="alert">
-          {problem ?? action.problem}{" "}
+          {problem ?? action.problem ?? accepting.problem}{" "}
           <button type="button" onClick={() => refresh((n) => n + 1)}>
             Refresh review
           </button>
@@ -771,6 +780,15 @@ export function PullReview({
                 : "PR information is unavailable."
           }
           onClose={() => setShowInfo(false)}
+        />
+      )}
+      {/* Open until it is closed, whatever becomes of the screenshots: it says so itself when they were accepted. */}
+      {showScreenshots && (
+        <ScreenshotReview
+          pull={current}
+          screenshots={screenshots}
+          action={accepting}
+          onClose={() => setShowScreenshots(false)}
         />
       )}
       {files?.truncated && <p role="status">Only the first 300 files are shown. Review remaining files on GitHub.</p>}

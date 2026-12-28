@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Check, CheckState, PullActions, PullRequest, ScreenshotsState } from "../model.ts";
+import type { Check, CheckState, PullActions, PullRequest, ScreenshotService, ScreenshotsState } from "../model.ts";
 import { ACCEPTING_POLL_MS, ActionsContext, CONFIRM_MS } from "./actions.tsx";
 import { columnOf, PullList, sortChecks, sortPulls } from "./PullList.tsx";
 import { before, NOW, pull } from "./testing.ts";
@@ -855,4 +855,86 @@ test("asks again when the run finishes after its screenshot job failed", async (
   await settle();
   expect(actions.screenshots).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("button", { name: "Accept screenshots" })).not.toBeNull();
+});
+
+/** A pull request whose screenshots can be looked at, as well as accepted. */
+function withReview(states: ScreenshotsState[], ended?: string) {
+  const pulls = screenshotActions(states, ended);
+  const screenshots: ScreenshotService = {
+    read: async () => ({ status: "unavailable", reason: "None were published." }),
+    image: vi.fn(),
+  };
+  const actions = { pulls, screenshots };
+  const page = (shown: PullRequest) => (
+    <ActionsContext.Provider value={actions}>
+      <PullList now={NOW} pulls={[shown]} />
+    </ActionsContext.Provider>
+  );
+  const view = render(page(failing({ sha: "old1234" })));
+  return { pulls, show: (shown: PullRequest) => view.rerender(page(shown)) };
+}
+const dialogButton = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+
+test("where screenshots can be looked at, the card opens them instead of accepting them unseen", async () => {
+  withReview(["new"]);
+  const button = await screen.findByRole("button", { name: "Review screenshots" });
+  expect(screen.queryByRole("button", { name: "Accept screenshots" })).toBeNull();
+  // Unlike the review of the code, it is there on a phone too.
+  expect(button.classList.contains("review-here")).toBe(false);
+  fireEvent.click(button);
+  await settle();
+  expect(screen.getByRole("dialog").textContent).toContain("None were published.");
+  fireEvent.click(dialogButton("Close screenshots"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("differences that can only be looked at are offered on the card, and never as something to accept", async () => {
+  withReview(["diff"]);
+  expect(await screen.findByRole("button", { name: "Review screenshots" })).toBeTruthy();
+  cleanup();
+  // Without a way to look at them there is nothing to offer.
+  withActions([failing()], screenshotActions(["diff"]));
+  await settle();
+  expect(screen.queryByRole("button", { name: /screenshots/ })).toBeNull();
+});
+
+test("accepting goes on showing on the card once the dialog is closed", async () => {
+  const states: ScreenshotsState[] = ["new"];
+  const { pulls } = withReview(states);
+  fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
+  await settle();
+  states[0] = "accepting";
+  fireEvent.click(dialogButton("Accept screenshots"));
+  fireEvent.click(dialogButton("Confirm: commit new screenshots"));
+  fireEvent.click(dialogButton("Close screenshots"));
+  await settle();
+  expect(pulls.acceptScreenshots).toHaveBeenCalledOnce();
+  expect((screen.getByRole("button", { name: "Accepting…" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a refusal shows on the card once the dialog is closed", async () => {
+  const { pulls } = withReview(["new"]);
+  pulls.acceptScreenshots.mockRejectedValue(new Error("New commits were pushed."));
+  fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
+  await settle();
+  fireEvent.click(dialogButton("Accept screenshots"));
+  fireEvent.click(dialogButton("Confirm: commit new screenshots"));
+  fireEvent.click(dialogButton("Close screenshots"));
+  await settle();
+  expect(screen.getByRole("alert").textContent).toBe("New commits were pushed.");
+});
+
+test("the dialog stays open when the new head has nothing to accept, to say that CI committed them", async () => {
+  const states: ScreenshotsState[] = ["new"];
+  const { show } = withReview(states);
+  fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
+  await settle();
+  states[0] = "accepting";
+  fireEvent.click(dialogButton("Accept screenshots"));
+  fireEvent.click(dialogButton("Confirm: commit new screenshots"));
+  await settle();
+  // Still in the same column: the board draws a card that changes columns anew.
+  show(pull({ sha: "new5678", mergeState: "conflicts", checks: checks("running") }));
+  await settle();
+  expect(screen.getByRole("dialog").textContent).toContain("CI committed the new screenshots as new5678.");
 });
