@@ -63,6 +63,8 @@ export type Hub = {
    * someone listens. `beingWatched` tells from it whether a page is open or was just now.
    */
   idleSince(): number | undefined;
+  /** Has `callback` called each time the first listener comes or the last one leaves. */
+  onOccupancy(callback: () => void): void;
 };
 
 export function createHub(): Hub {
@@ -74,6 +76,12 @@ export function createHub(): Hub {
   }>();
   // A restart counts as everyone having just left: open pages connect again within seconds.
   let idleSince: number | undefined = Date.now();
+  const occupancy: (() => void)[] = [];
+  const tellOccupancy = () => {
+    for (const callback of occupancy) {
+      callback();
+    }
+  };
   return {
     publish(change) {
       for (const entry of [...listeners]) {
@@ -106,14 +114,21 @@ export function createHub(): Hub {
       const entry = { listener, onNotice, onTold };
       listeners.add(entry);
       idleSince = undefined;
+      if (listeners.size === 1) {
+        tellOccupancy();
+      }
       return () => {
         if (listeners.delete(entry) && listeners.size === 0) {
           idleSince = Date.now();
+          tellOccupancy();
         }
       };
     },
     listeners: () => listeners.size,
     idleSince: () => idleSince,
+    onOccupancy: (callback) => {
+      occupancy.push(callback);
+    },
   };
 }
 

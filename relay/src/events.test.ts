@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { webhookSignature } from "./crypto.ts";
 import type { Change } from "./events.ts";
-import { createHub, QUIET_MS } from "./events.ts";
+import { createHub } from "./events.ts";
 
 const SECRET = "webhook-secret";
 const staticRoot = mkdtempSync(join(tmpdir(), "relay-static-"));
@@ -274,27 +274,16 @@ test("the hub knows since when nobody has listened", () => {
   expect(hub.idleSince()).toBe(4000);
 });
 
-test("/api/watching says whether a page is open, or was until just now", async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: 1000 });
-  const app = createApp({ staticRoot });
-  const watching = async () => {
-    const response = await app.request("/api/watching");
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    return ((await response.json()) as { watching: boolean }).watching;
-  };
-  // Just started, so a page that was open may be about to connect again.
-  expect(await watching()).toBe(true);
-  vi.setSystemTime(1000 + QUIET_MS);
-  expect(await watching()).toBe(false);
+test("the hub tells when the first listener comes and the last one leaves", () => {
+  const hub = createHub();
+  const told: number[] = [];
+  hub.onOccupancy(() => told.push(hub.listeners()));
 
-  const stream = reading(await app.request("/api/events"));
-  await stream.until("event: hello");
-  vi.setSystemTime(1_000_000);
-  expect(await watching()).toBe(true);
+  const first = hub.subscribe(() => {});
+  const second = hub.subscribe(() => {});
+  first();
+  second();
+  second();
 
-  await stream.leave();
-  vi.setSystemTime(1_000_000 + QUIET_MS - 1);
-  expect(await watching()).toBe(true);
-  vi.setSystemTime(1_000_000 + QUIET_MS);
-  expect(await watching()).toBe(false);
+  expect(told).toEqual([1, 0]);
 });

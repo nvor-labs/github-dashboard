@@ -5,7 +5,7 @@ import { authRoutes } from "./auth.ts";
 import type { AppConfig, AuthConfig, TelegramConfig } from "./config.ts";
 import { watchDeliveries } from "./deliveries.ts";
 import type { Hub } from "./events.ts";
-import { beingWatched, createHub, eventStream } from "./events.ts";
+import { createHub, eventStream } from "./events.ts";
 import { createGitHubApp } from "./github_app.ts";
 import { createMergeStates } from "./merge_states.ts";
 import { createReleases, NOT_CONFIGURED } from "./releases.ts";
@@ -148,12 +148,6 @@ export function createApp(options: {
       telemetry: options.telemetry,
     }),
   );
-
-  // For Devi, which may keep its notifications quiet meanwhile, as the Telegram ones are.
-  app.get("/api/watching", (c) => {
-    c.header("Cache-Control", "no-store");
-    return c.json({ watching: beingWatched(hub) });
-  });
 
   app.use("/*", serveStatic({ root: options.staticRoot }));
 

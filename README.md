@@ -416,6 +416,14 @@ curl -s http://<victorialogs>:9428/select/logsql/query --data-urlencode 'query=_
 npm run analyse -- telemetry.ndjson
 ```
 
+## Presence
+
+With `MQTT_URL` set, such as `mqtt://devi-mqtt:1883`, the relay publishes on that broker whether the dashboard is open,
+as `true` or `false` on `github-dashboard/watching`. [Devi](https://github.com/nvor-labs/devi) keeps its notifications
+off the phone meanwhile. Open means that a page has had `/api/events` open within the last 30 seconds, as for Telegram
+below. The message is retained, so a subscriber gets the current one at once, and the broker publishes `false` itself
+if the relay disappears. Without `MQTT_URL` nothing is published.
+
 ## Telegram
 
 When nobody is looking at the dashboard, the relay sends a short message to a Telegram chat about the webhooks that
@@ -438,8 +446,6 @@ goes by the workflow's name: one that says release, promote or deploy.
 
 It stays quiet while a page is open: a message goes only when no page has had `/api/events` open for the last 30
 seconds, so a reload, a brief reconnect or a restart of the relay sends nothing. An open page shows it already.
-`GET /api/watching` answers the same question for other apps, as `{"watching":true}` or `{"watching":false}`:
-[Devi](https://github.com/nvor-labs/devi) asks it before it notifies the phone.
 
 Each message goes once. A webhook GitHub delivers again, a second failed check on the same commit, or a release
 asking for the same review again, send nothing more. For that the relay remembers which messages it sent (what they were
