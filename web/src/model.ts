@@ -218,7 +218,8 @@ export type PullActions = {
   close?(pull: PullRequest, deleteBranch: boolean): Promise<{ kept?: string | undefined }>;
   /**
    * Whether it has new screenshots to accept: `new` when its repository has the accept-screenshots workflow and CI's
-   * latest finished run for its head uploaded new ones, `accepting` while the workflow is at it, else `none`. It asks
+   * latest finished run for its head uploaded new ones, `diff` when it only uploaded how they differ, `accepting`
+   * while the workflow is at it, else `none`. It asks
    * GitHub a few times, so only ask of a pull request with a failed check.
    */
   screenshots?(pull: PullRequest): Promise<ScreenshotsState>;
@@ -238,8 +239,55 @@ export type PullActions = {
   autoMergeAllowed?(pull: Pick<PullRequest, "repo">): boolean;
 };
 
-/** What a pull request's screenshots allow: nothing, accepting the new ones, or the workflow doing so right now. */
-export type ScreenshotsState = "none" | "new" | "accepting";
+/**
+ * What a pull request's screenshots allow: nothing, accepting the new ones, only looking at how they differ (`diff`),
+ * or the workflow accepting them right now.
+ */
+export type ScreenshotsState = "none" | "new" | "diff" | "accepting";
+
+/** One image kept in a repository, at a commit or on a branch. */
+export type RepoImageRef = { repo: string; ref: string; path: string };
+
+/** One screenshot that didn't match its baseline in CI. A side is left out when there is no image of it to show. */
+export type ScreenshotMismatch = {
+  id: string;
+  /** The heading CI gave it, such as `settings-wifi (SettingsPanel.visual.test.tsx)`, and its two parts. */
+  title: string;
+  name: string;
+  suite?: string | undefined;
+  baseline?: RepoImageRef | undefined;
+  actual?: RepoImageRef | undefined;
+  diff?: RepoImageRef | undefined;
+  /** Whether CI said that it has no baseline yet, rather than that its baseline couldn't be told. */
+  isNew: boolean;
+};
+
+/** What CI's comment on a pull request says of its screenshots, and which run and commit it says it of. */
+export type ScreenshotReport = {
+  commentUrl: string;
+  reportUrl?: string | undefined;
+  runId?: number | undefined;
+  runAttempt?: number | undefined;
+  headSha?: string | undefined;
+  mismatches: ScreenshotMismatch[];
+};
+
+/**
+ * A pull request's screenshot differences, as far as they are of its head commit: `ready` they are, `publishing` CI
+ * is still at it, `stale` the ones there are come from an earlier run, `unavailable` there are none to show.
+ */
+export type ScreenshotDiffResult =
+  | { status: "ready"; report: ScreenshotReport; runUrl?: string | undefined }
+  | { status: "publishing"; runUrl?: string | undefined }
+  | { status: "stale"; report: ScreenshotReport; runUrl?: string | undefined }
+  | { status: "unavailable"; reason: string; runUrl?: string | undefined };
+
+/** Reads the screenshot differences CI published for a pull request, and their images. */
+export type ScreenshotService = {
+  /** Rejects with an `Error` in words for the user if GitHub wouldn't say. */
+  read(pull: PullRequest): Promise<ScreenshotDiffResult>;
+  image(ref: RepoImageRef): Promise<FileImage>;
+};
 
 /** Renovate's logins: GitHub's REST API and the page call it `renovate[bot]`, GraphQL plain `renovate`. */
 const RENOVATE = new Set(["renovate[bot]", "renovate"]);

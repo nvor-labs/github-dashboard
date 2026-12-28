@@ -334,7 +334,17 @@ test("new screenshots are there to accept when the head's latest tests.yml run f
   const { actions, calls } = setUp(withScreenshots({ id: 7, status: "completed" }));
   await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");
   expect(calls).toContain(`${TESTS_RUNS}?head_sha=sha1&per_page=1`);
-  expect(calls).toContain(`repos/${REPO}/actions/runs/7/artifacts?name=new-screenshots`);
+  expect(calls).toContain(`repos/${REPO}/actions/runs/7/artifacts?per_page=100`);
+});
+
+test("differences CI kept without new screenshots can be looked at, but not accepted", async () => {
+  const kept = { name: "visual-screenshots", expired: false };
+  const states = (...artifacts: { name: string; expired: boolean }[]) =>
+    setUp(withScreenshots({ id: 7, status: "completed" }, artifacts)).actions.screenshots?.(pull({ sha: "sha1" }));
+  await expect(states(kept)).resolves.toBe("diff");
+  await expect(states(kept, { name: "new-screenshots", expired: true })).resolves.toBe("diff");
+  await expect(states(kept, { name: "new-screenshots", expired: false })).resolves.toBe("new");
+  await expect(states({ ...kept, expired: true })).resolves.toBe("none");
 });
 
 test("there are none while the run is still going, has no such artifact, or its artifact expired", async () => {

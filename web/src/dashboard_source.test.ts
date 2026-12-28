@@ -37,6 +37,7 @@ test("outside the demo the actions are GitHub's, whatever the demo flag says", a
       "rerunJob",
       "review",
     ]);
+    expect(Object.keys(actions.screenshots ?? {}).sort()).toEqual(["image", "read"]);
   }
 });
 

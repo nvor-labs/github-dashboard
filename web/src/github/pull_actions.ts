@@ -26,6 +26,8 @@ export const REBASE_LABEL = "rebase";
 export const SCREENSHOTS_LABEL = "accept-screenshots";
 const SCREENSHOTS_WORKFLOW = ".github/workflows/accept-screenshots.yml";
 const SCREENSHOTS_ARTIFACT = "new-screenshots";
+/** The differences themselves, which CI keeps also where it couldn't draw new screenshots to accept. */
+const DIFFERENCES_ARTIFACT = "visual-screenshots";
 /** How the workflow's comment starts when it accepted nothing. */
 const NOT_ACCEPTED = "No screenshots accepted.";
 export const HEAD_MOVED =
@@ -219,9 +221,10 @@ export function createPullActions(
         const run = runs.workflow_runs[0];
         if (run?.status !== "completed") return "none";
         const { artifacts } = await api.get<{ artifacts: { name: string; expired: boolean }[] }>(
-          `repos/${pull.repo}/actions/runs/${run.id}/artifacts?name=${SCREENSHOTS_ARTIFACT}`,
+          `repos/${pull.repo}/actions/runs/${run.id}/artifacts?per_page=100`,
         );
-        return artifacts.some((one) => one.name === SCREENSHOTS_ARTIFACT && !one.expired) ? "new" : "none";
+        const kept = (name: string) => artifacts.some((one) => one.name === name && !one.expired);
+        return kept(SCREENSHOTS_ARTIFACT) ? "new" : kept(DIFFERENCES_ARTIFACT) ? "diff" : "none";
       }),
 
     acceptScreenshots: (pull) =>

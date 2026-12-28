@@ -10,6 +10,7 @@ import { createPullActions } from "./github/pull_actions.ts";
 import { createRepositoryConfig } from "./github/repository_config.ts";
 import { createReviewService } from "./github/review.ts";
 import { createRunActions } from "./github/run_actions.ts";
+import { createScreenshotService } from "./github/screenshots.ts";
 import { createSecretCopy } from "./github/secret_copy.ts";
 import type { Dashboard } from "./model.ts";
 import { labelled } from "./telemetry.ts";
@@ -60,12 +61,14 @@ export async function makeActions(auth: Auth, dashboard: Dashboard, demo: boolea
     const runs = demoRunActions(dashboard);
     const { demoFiles, demoImage } = await import("./demo/files.ts");
     const { demoReview } = await import("./demo/review.ts");
+    const { demoScreenshots } = await import("./demo/screenshots.ts");
     return {
       ...(pulls ? { pulls } : {}),
       ...(runs ? { runs } : {}),
       files: demoFiles,
       image: demoImage,
       review: demoReview,
+      screenshots: demoScreenshots,
     };
   }
   return {
@@ -77,5 +80,6 @@ export async function makeActions(auth: Auth, dashboard: Dashboard, demo: boolea
     runs: createRunActions(labelled(auth, "action.run"), dashboard),
     files: createFilesReader(createApi(labelled(auth, "review.files"))),
     image: createImageReader(labelled(auth, "review.image")),
+    screenshots: createScreenshotService(labelled(auth, "review.screenshots")),
   };
 }

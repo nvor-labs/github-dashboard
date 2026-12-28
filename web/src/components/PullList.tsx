@@ -5,8 +5,11 @@ import { findStacks, groupStacks, type StackPlace } from "../stacks.ts";
 import { Ago } from "./Ago.tsx";
 import {
   AcceptScreenshotsButton,
+  type Action,
   AutoMergeButton,
   ConfirmButton,
+  ReviewScreenshotsButton,
+  type Screenshots,
   useAction,
   useActions,
   useScreenshots,
@@ -14,6 +17,7 @@ import {
 import { type BackgroundEntry, type BackgroundWhat, keyOf, useBackground } from "./background.tsx";
 import { ExternalLink } from "./ExternalLink.tsx";
 import { PullReview } from "./PullReview.tsx";
+import { ScreenshotReview } from "./ScreenshotReview.tsx";
 import type { Tone } from "./state.tsx";
 import { labelOf, ToneIcon, toneOf } from "./state.tsx";
 
@@ -562,8 +566,8 @@ export function PullRow({
 }) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
-  const actions = useActions()?.pulls;
-  const readFiles = useActions()?.files;
+  const [screenshotsOpen, setScreenshotsOpen] = useState(false);
+  const { pulls: actions, files: readFiles, screenshots: readScreenshots } = useActions() ?? {};
   const [doneState, setDoneState] = useState<Done | undefined>(undefined);
   const background = useBackground();
   const inBackground = background?.latest.get(keyOf(read));
@@ -587,6 +591,15 @@ export function PullRow({
     done?.what === "autoMergeOn" || done?.what === "autoMergeOff"
       ? { ...read, autoMerge: done.what === "autoMergeOn" }
       : read;
+  const offered =
+    done?.what === "merged" ||
+    done?.what === "closed" ||
+    (inBackground?.status === "running" && inBackground.what !== "rebase")
+      ? undefined
+      : actions;
+  // Kept here for the buttons and the dialog both: what is started in the dialog goes on showing once it is closed.
+  const screenshots = useScreenshots(pull, offered);
+  const accepting = useAction();
   return (
     <li class={`${unfolded ? "pull pull-folded pull-unfolded" : "pull pull-folded"} pull-${columnOf(pull, place)}`}>
       {place && (
@@ -680,18 +693,24 @@ export function PullRow({
         {done?.what === "rebaseAsked" && <span class="badge">Rebase requested</span>}
       </div>
       {reviewOpen && <PullReview initial={pull} pulls={reviewPulls ?? [pull]} onClose={() => setReviewOpen(false)} />}
+      {/* Open until it is closed, whatever becomes of the screenshots: it says so itself when they were accepted. */}
+      {screenshotsOpen && (
+        <ScreenshotReview
+          pull={pull}
+          screenshots={screenshots}
+          action={accepting}
+          onClose={() => setScreenshotsOpen(false)}
+        />
+      )}
       <Checks checks={pull.checks} />
       <PullButtons
         pull={pull}
         stacked={place?.under !== undefined}
         mergesWith={place?.native && mergesNow(place) ? place.below : []}
-        actions={
-          done?.what === "merged" ||
-          done?.what === "closed" ||
-          (inBackground?.status === "running" && inBackground.what !== "rebase")
-            ? undefined
-            : actions
-        }
+        actions={offered}
+        screenshots={screenshots}
+        accepting={accepting}
+        onScreenshots={readScreenshots && (() => setScreenshotsOpen(true))}
         updated={done?.what === "updated"}
         rebaseAsked={done?.what === "rebaseAsked"}
         running={inBackground?.status === "running" ? inBackground.what : undefined}
@@ -734,6 +753,9 @@ function PullButtons({
   stacked = false,
   mergesWith = [],
   actions,
+  screenshots,
+  accepting,
+  onScreenshots,
   updated,
   rebaseAsked = false,
   running,
@@ -751,6 +773,11 @@ function PullButtons({
   /** In a GitHub stack, the open pull requests under it that merge with it, all ready to. */
   mergesWith?: PullRequest[];
   actions: PullActions | undefined;
+  screenshots: Screenshots;
+  /** Accepting them, which can be started here or in their dialog. */
+  accepting: Action;
+  /** Opens their dialog. Without it they can only be accepted, from here. */
+  onScreenshots: (() => void) | undefined;
   updated: boolean;
   /** Renovate was asked to rebase it, and hasn't pushed the rebase yet. */
   rebaseAsked?: boolean;
@@ -767,8 +794,9 @@ function PullButtons({
   backgroundProblem?: string | undefined;
 }) {
   const action = useAction();
-  const { problem, run } = action;
-  const busy = action.busy ?? running;
+  const { run } = action;
+  const problem = action.problem ?? accepting.problem;
+  const busy = action.busy ?? accepting.busy ?? running;
   const canMerge =
     actions !== undefined && (!stacked || mergesWith.length > 0) && pull.mergeState === "clean" && !pull.draft;
   const together = mergesWith.length + 1;
@@ -778,9 +806,12 @@ function PullButtons({
     actions !== undefined &&
     (pull.autoMerge || (!pull.draft && !stacked && actions.autoMergeAllowed?.(pull) !== false));
   const canRebase = actions !== undefined && onRebase !== undefined && isRenovate(pull) && !rebaseAsked;
-  const screenshots = useScreenshots(pull, actions);
-  const canAccept = actions?.acceptScreenshots !== undefined && screenshots.state !== "none";
-  if (!onReview && !canMerge && !canUpdate && !canAutoMerge && !canRebase && !canAccept) {
+  const canLook = onScreenshots !== undefined && screenshots.state !== "none";
+  const canAccept =
+    !onScreenshots &&
+    actions?.acceptScreenshots !== undefined &&
+    (screenshots.state === "new" || screenshots.state === "accepting");
+  if (!onReview && !canMerge && !canUpdate && !canAutoMerge && !canRebase && !canLook && !canAccept) {
     return null;
   }
   const subject = `#${pull.number} in ${shortName(pull.repo)}`;
@@ -849,13 +880,14 @@ function PullButtons({
             {busy === "rebase" ? "Asking…" : "Rebase"}
           </button>
         )}
-        {actions?.acceptScreenshots && canAccept && (
+        {canLook && <ReviewScreenshotsButton state={screenshots.state} onOpen={onScreenshots} />}
+        {canAccept && (
           <AcceptScreenshotsButton
             state={screenshots.state}
             busy={busy === "screenshots"}
             disabled={busy !== undefined}
             onAccept={() =>
-              run("screenshots", async () => {
+              accepting.run("screenshots", async () => {
                 await actions.acceptScreenshots?.(pull);
                 screenshots.started();
               })
