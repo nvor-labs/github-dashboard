@@ -1,0 +1,201 @@
+/* The screenshots of a pull request, in the review's palette and with its header, toolbar and list. */
+.shots-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.shots-several {
+  grid-template-columns: clamp(200px, 20vw, 320px) minmax(0, 1fr);
+}
+.screenshot-review a:not(.button) {
+  color: var(--review-purple);
+}
+.shots-list {
+  overflow: auto;
+  scrollbar-width: thin;
+  border-right: 1px solid var(--review-border);
+}
+.pull-review .shots-list button {
+  flex: none;
+  justify-content: space-between;
+  padding: 6px 10px;
+}
+.shots-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shots-suite {
+  color: var(--review-muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+.shots-name .shots-suite {
+  display: block;
+}
+.shots-new {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid #386b48;
+  border-radius: 8px;
+  background: #172b24;
+  color: var(--review-green);
+  font-size: 0.7rem;
+}
+.shots-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.shots-main .empty p {
+  margin: 0 0 8px;
+}
+.shot-sizes {
+  margin: 0;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--review-border);
+  color: #f0c98a;
+  font-size: 0.8rem;
+}
+
+/* Side by side: a column each, as wide as one another. */
+.shot-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.shot-pane + .shot-pane {
+  border-left: 1px solid var(--review-border);
+}
+.shot-pane {
+  overflow: hidden;
+  padding: 10px 12px;
+}
+.shot-panes > .review-image-note {
+  place-self: start center;
+}
+.shot-label {
+  font-size: 0.78rem;
+  color: var(--review-purple);
+}
+.shot-pane-baseline .shot-label,
+.shot-end-baseline {
+  color: var(--review-red);
+}
+.shot-pane-actual .shot-label,
+.shot-end-actual {
+  color: var(--review-green);
+}
+.shot-pane-actual .review-image-frame {
+  border-color: var(--review-green);
+}
+.shot-pane-diff .review-image-frame,
+.shot-overlay .review-image-frame {
+  border-color: var(--review-border);
+}
+
+/* The space an image has, which one that fits is measured against. One in its own size scrolls in it. */
+.shot-canvas {
+  container-type: size;
+  align-self: stretch;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.shot-stage {
+  box-sizing: content-box;
+  position: relative;
+  width: fit-content;
+  margin: 0 auto;
+}
+.shot-stage.shot-sized {
+  max-width: none;
+  width: calc(var(--w) * 1px);
+  aspect-ratio: var(--w) / var(--h);
+}
+/* Never larger than it is; the border's two pixels are left room for. */
+.shot-stage.shot-sized.shot-fit {
+  width: min(var(--w) * 1px, 100cqw - 2px, (100cqh - 2px) * var(--w) / var(--h));
+}
+.shot-stage.shot-sized > img {
+  width: 100%;
+}
+.shot-layer {
+  position: absolute;
+  inset: 0;
+}
+/* Until an image has loaded its size isn't known, and nothing is there to lay the layers over. */
+.shot-stage:not(.shot-sized) > .shot-layer:first-child {
+  position: static;
+}
+
+.shot-overlay {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.shot-swipe {
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+.shot-curtain {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--review-purple);
+  box-shadow: 0 0 0 1px #0008;
+  pointer-events: none;
+}
+.shot-slider {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 0.8rem;
+}
+.shot-slider input {
+  flex: 0 1 26rem;
+  min-width: 8rem;
+  accent-color: var(--review-purple);
+}
+@media (pointer: coarse) {
+  .shot-slider input {
+    min-height: 2.75rem;
+  }
+}
+
+/* A narrow window has the list above, and the images one under the other, scrolling together. */
+@media (max-width: 800px) {
+  .shots-several {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .shots-list {
+    max-height: 150px;
+    border-right: 0;
+    border-bottom: 1px solid var(--review-border);
+  }
+  .shot-panes {
+    display: block;
+    overflow: auto;
+  }
+  .shot-pane + .shot-pane {
+    border-left: 0;
+    border-top: 1px solid var(--review-border);
+  }
+  .shot-pane .shot-canvas {
+    container-type: inline-size;
+    flex: none;
+  }
+}

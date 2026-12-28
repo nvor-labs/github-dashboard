@@ -1,6 +1,14 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { PullActions, PullRequest, ReadFiles, ReadImage, RunActions, ScreenshotsState } from "../model.ts";
+import type {
+  PullActions,
+  PullRequest,
+  ReadFiles,
+  ReadImage,
+  RunActions,
+  ScreenshotService,
+  ScreenshotsState,
+} from "../model.ts";
 import { summarize } from "../model.ts";
 
 /**
@@ -21,6 +29,8 @@ export type Actions = {
   files?: ReadFiles;
   /** Reads either side of a changed image, so the review can show it. Without it images are left to GitHub. */
   image?: ReadImage;
+  /** Reads how a pull request's screenshots differ. Without it they can only be accepted, not looked at here. */
+  screenshots?: ScreenshotService;
 };
 
 export const ActionsContext = createContext<Actions | undefined>(undefined);
@@ -34,15 +44,18 @@ export function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "That didn't work.";
 }
 
+/** One action at a time, as `useAction` runs them. */
+export type Action = {
+  busy: string | undefined;
+  problem: string | undefined;
+  run(name: string, task: () => Promise<unknown>): void;
+};
+
 /**
  * Runs one action at a time for a part of the page: `busy` names the one under way, and `problem` says why the last
  * one failed, until the next one starts.
  */
-export function useAction(): {
-  busy: string | undefined;
-  problem: string | undefined;
-  run(name: string, task: () => Promise<unknown>): void;
-} {
+export function useAction(): Action {
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   // Set as soon as one starts, so a second click in the same moment doesn't start another.
@@ -264,15 +277,21 @@ export function ClosePullButton({
 /** How often a pull request whose screenshots are being accepted is looked at again, to see whether that is through. */
 export const ACCEPTING_POLL_MS = 5000;
 
+/** What a pull request's screenshots allow now, as `useScreenshots` keeps up with it. */
+export type Screenshots = {
+  state: ScreenshotsState;
+  /** Why accepting them ended without a new commit. */
+  note: string | undefined;
+  /** Says that accepting them has just been started from the page. */
+  started(): void;
+};
+
 /**
  * What a pull request's new screenshots allow now (see `PullActions.screenshots`), asked only while one of its checks
  * has failed, and again for each new head. While the workflow is accepting them it is asked again every few seconds;
  * if it ends on the same head, `note` says that nothing was accepted. A new head is followed as for any push.
  */
-export function useScreenshots(
-  pull: PullRequest,
-  actions: PullActions | undefined,
-): { state: ScreenshotsState; note: string | undefined; started(): void } {
+export function useScreenshots(pull: PullRequest, actions: PullActions | undefined): Screenshots {
   const key = `${pull.repo}#${pull.number}@${pull.sha}`;
   const asks = actions?.screenshots !== undefined && summarize(pull.checks) === "failed";
   const [known, setKnown] = useState<{ key: string; state: ScreenshotsState }>();
@@ -319,6 +338,23 @@ export function useScreenshots(
       setRound((n) => n + 1);
     },
   };
+}
+
+/** Opens the pull request's screenshots, to look at how they differ and accept them; busy while CI accepts them. */
+export function ReviewScreenshotsButton({ state, onOpen }: { state: ScreenshotsState; onOpen: () => void }) {
+  const accepting = state === "accepting";
+  return (
+    <button
+      type="button"
+      class={state === "new" ? "action primary" : "action"}
+      aria-haspopup="dialog"
+      title="Compare CI's screenshots with their baselines"
+      disabled={accepting}
+      onClick={onOpen}
+    >
+      {accepting ? "Accepting…" : "Review screenshots"}
+    </button>
+  );
 }
 
 /**
