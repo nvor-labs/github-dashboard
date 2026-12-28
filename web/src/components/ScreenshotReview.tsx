@@ -12,6 +12,15 @@ import "./ScreenshotReview.css";
 export const PUBLISH_POLL_MS = 4000;
 export const PUBLISH_POLL_LIMIT = 75;
 
+/** Whether two answers are of the same run of CI, and so show the same screenshots. */
+function sameRun(one: ScreenshotDiffResult, other: ScreenshotDiffResult | undefined): boolean {
+  const runOf = (result: ScreenshotDiffResult | undefined) => {
+    const report = result?.status === "ready" || result?.status === "stale" ? result.report : undefined;
+    return [result?.status, result?.runUrl, report?.runId, report?.runAttempt].join();
+  };
+  return runOf(one) === runOf(other);
+}
+
 /**
  * How a pull request's screenshots differ from their baselines, as CI published it, in a dialog of its own: over the
  * list or over the review. They are accepted from here, but only for the commit they were read for: when the pull
@@ -74,11 +83,11 @@ export function ScreenshotReview({
   }, [service, shown.repo, shown.number, shown.sha, round]);
 
   const moved = pull.sha !== shown.sha;
-  // The commit CI was seen accepting the screenshots of. The next one is then taken for CI's.
+  // The commit CI was seen accepting the screenshots of. The next one is most likely CI's, but may be someone's push.
   const accepting = useRef<string>(undefined);
   if (screenshots.note !== undefined && !moved) accepting.current = undefined;
   else if (screenshots.state === "accepting" && !moved) accepting.current = shown.sha;
-  const committed = moved && accepting.current === shown.sha;
+  const movedOn = moved && accepting.current === shown.sha;
 
   const waiting = result?.status === "publishing" && !moved && problem === undefined;
   useEffect(() => {
@@ -163,11 +172,9 @@ export function ScreenshotReview({
           <ExternalLink href={report?.commentUrl ?? pull.url} class="button">
             Open on GitHub ↗
           </ExternalLink>
-          {!committed && (
-            <button type="button" disabled={action.busy !== undefined} onClick={refresh}>
-              <Icon name="refresh" /> Refresh
-            </button>
-          )}
+          <button type="button" disabled={action.busy !== undefined} onClick={refresh}>
+            <Icon name="refresh" /> Refresh
+          </button>
           {actions?.pulls?.acceptScreenshots && (screenshots.state === "new" || screenshots.state === "accepting") && (
             <span class="review-merge">
               <AcceptScreenshotsButton
@@ -176,6 +183,12 @@ export function ScreenshotReview({
                 disabled={moved || !seen || action.busy !== undefined}
                 onAccept={() =>
                   action.run("screenshots", async () => {
+                    // CI may have run again on this same commit, and it is the latest run's that would be accepted.
+                    const latest = await service?.read(shown);
+                    if (latest && !sameRun(latest, result)) {
+                      setResult(latest);
+                      throw new Error("CI ran again on this commit. Look at what it has now, then accept.");
+                    }
                     await actions.pulls?.acceptScreenshots?.(shown);
                     screenshots.started();
                   })
@@ -191,8 +204,11 @@ export function ScreenshotReview({
       {problem && <p role="alert">{problem}</p>}
       {action.problem && <p role="alert">{action.problem}</p>}
       {screenshots.note && <p role="alert">{screenshots.note}</p>}
-      {committed ? (
-        <p role="status">CI committed the new screenshots as {pull.sha.slice(0, 7)}.</p>
+      {movedOn ? (
+        <p role="status">
+          The pull request moved on to {pull.sha.slice(0, 7)} while CI was accepting these: most likely its commit of
+          the new screenshots. Refresh to check.
+        </p>
       ) : moved ? (
         <p role="alert">
           New commits arrived: these screenshots are of {commit}, and the pull request is now at {pull.sha.slice(0, 7)}.

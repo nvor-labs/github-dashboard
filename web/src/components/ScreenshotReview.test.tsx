@@ -283,7 +283,7 @@ async function acceptNow() {
   await click("Confirm: commit new screenshots");
 }
 
-test("accepts the commit it shows, waits for CI, and says when the new screenshots are in", async () => {
+test("accepts the commit it shows, waits for CI, and says when the branch has moved on", async () => {
   const { now, pulls, service, show } = setUp(ready(mismatch("legend")));
   await settle();
   now.state = "accepting";
@@ -293,10 +293,12 @@ test("accepts the commit it shows, waits for CI, and says when the new screensho
   expect(screen.getByRole("status").textContent).toContain("CI is committing the new screenshots");
   now.state = "none";
   await show(pull({ sha: "fff9999aaa", checks: [{ name: "visual", state: "running", url: undefined }] }));
-  expect(screen.getByRole("status").textContent).toContain("CI committed the new screenshots as fff9999");
-  // What was accepted stays in view.
+  // Someone may have pushed just then, so it isn't said for certain, and can be looked up.
+  expect(screen.getByRole("status").textContent).toContain("moved on to fff9999 while CI was accepting");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+  // What was accepted stays in view. It was read as the dialog opened, and once more before it was accepted.
   expect(images()).toHaveLength(3);
-  expect(service.read).toHaveBeenCalledOnce();
+  expect(service.read).toHaveBeenCalledTimes(2);
   expect(accept()).toBeNull();
 });
 
@@ -310,8 +312,24 @@ test("says so when the workflow ended without accepting, and a later push isn't 
   await settle(ACCEPTING_POLL_MS);
   expect(screen.getByRole("alert").textContent).toContain("Someone pushed meanwhile.");
   await show(failing("fff9999aaa"));
-  expect(screen.queryByText(/CI committed/)).toBeNull();
+  expect(screen.queryByText(/while CI was accepting/)).toBeNull();
   expect(screen.getByRole("alert").textContent).toContain("New commits arrived");
+});
+
+test("when CI ran again on the same commit, its new screenshots have to be seen before they are accepted", async () => {
+  const ofAttempt = (runAttempt: number, name: string): ScreenshotDiffResult => ({
+    status: "ready",
+    report: { ...report(mismatch(name)), runId: 7, runAttempt },
+  });
+  const { now, pulls } = setUp(ofAttempt(1, "legend"));
+  await settle();
+  now.result = ofAttempt(2, "scale");
+  await acceptNow();
+  expect(pulls.acceptScreenshots).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert").textContent).toContain("CI ran again");
+  expect(images()).toEqual(["scale, baseline", "scale, this PR", "scale, difference"]);
+  await acceptNow();
+  expect(pulls.acceptScreenshots).toHaveBeenCalledOnce();
 });
 
 test("a refusal to accept is said in the dialog", async () => {

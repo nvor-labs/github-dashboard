@@ -924,7 +924,7 @@ test("a refusal shows on the card once the dialog is closed", async () => {
   expect(screen.getByRole("alert").textContent).toBe("New commits were pushed.");
 });
 
-test("the dialog stays open when the new head has nothing to accept, to say that CI committed them", async () => {
+test("the dialog stays open when the new head has nothing to accept, to say what became of them", async () => {
   const states: ScreenshotsState[] = ["new"];
   const { show } = withReview(states);
   fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
@@ -936,5 +936,5 @@ test("the dialog stays open when the new head has nothing to accept, to say that
   // Still in the same column: the board draws a card that changes columns anew.
   show(pull({ sha: "new5678", mergeState: "conflicts", checks: checks("running") }));
   await settle();
-  expect(screen.getByRole("dialog").textContent).toContain("CI committed the new screenshots as new5678.");
+  expect(screen.getByRole("dialog").textContent).toContain("moved on to new5678 while CI was accepting");
 });
