@@ -10,7 +10,7 @@ import {
   NOT_RENOVATE,
   SCREENSHOTS_LABEL,
 } from "./pull_actions.ts";
-import { answerQuery, fakeGitHub, type Routes, withPull } from "./testing.ts";
+import { acceptWorkflow, answerQuery, fakeGitHub, type Routes, withPull } from "./testing.ts";
 
 const REPO = "octocat/weather-station";
 const PULL = `repos/${REPO}/pulls/1`;
@@ -320,7 +320,7 @@ function withScreenshots(
   labels: string[] = [],
 ): Routes {
   const routes: Routes = {
-    [WORKFLOW_FILE]: { type: "file" },
+    [WORKFLOW_FILE]: acceptWorkflow("tests.yml"),
     [`repos/${REPO}/issues/1/labels`]: labels.map((name) => ({ name })),
     [TESTS_RUNS]: { workflow_runs: run ? [run] : [] },
     [`repos/${REPO}/actions/runs/7/artifacts`]: { artifacts },
@@ -333,8 +333,33 @@ function withScreenshots(
 test("new screenshots are there to accept when the head's latest tests.yml run finished and kept them", async () => {
   const { actions, calls } = setUp(withScreenshots({ id: 7, status: "completed" }));
   await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");
-  expect(calls).toContain(`${TESTS_RUNS}?head_sha=sha1&per_page=1`);
+  expect(calls).toContain(`${TESTS_RUNS}?event=pull_request&head_sha=sha1&per_page=1`);
   expect(calls).toContain(`repos/${REPO}/actions/runs/7/artifacts?per_page=100`);
+});
+
+test("the run is of the workflow the repository's accept-screenshots workflow names", async () => {
+  const { [TESTS_RUNS]: runs, ...routes } = withScreenshots({ id: 7, status: "completed" });
+  const { actions, calls } = setUp({
+    ...routes,
+    [WORKFLOW_FILE]: acceptWorkflow("ci.yml"),
+    [`repos/${REPO}/actions/workflows/ci.yml/runs`]: runs,
+  });
+  await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");
+  expect(calls.some((call) => call.startsWith(TESTS_RUNS))).toBe(false);
+});
+
+test("where the file doesn't say which workflow, the run is of tests.yml", async () => {
+  const { actions } = setUp({ ...withScreenshots({ id: 7, status: "completed" }), [WORKFLOW_FILE]: { type: "file" } });
+  await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");
+});
+
+test("a later run on the same commit that was started by hand doesn't hide the pull request's own", async () => {
+  const { actions } = setUp({
+    ...withScreenshots({ id: 8, status: "completed" }),
+    [`${TESTS_RUNS}?event=pull_request&head_sha=sha1&per_page=1`]: { workflow_runs: [{ id: 7, status: "completed" }] },
+    [`repos/${REPO}/actions/runs/8/artifacts`]: { artifacts: [] },
+  });
+  await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");
 });
 
 test("differences CI kept without new screenshots can be looked at, but not accepted", async () => {
@@ -378,7 +403,9 @@ test("a repository that has the workflow is asked about once, and a failed askin
   let answers = 0;
   const routes = withScreenshots({ id: 7, status: "completed" });
   routes[WORKFLOW_FILE] = () =>
-    ++answers === 1 ? Response.json({ message: "Server Error" }, { status: 503 }) : Response.json({ type: "file" });
+    ++answers === 1
+      ? Response.json({ message: "Server Error" }, { status: 503 })
+      : Response.json(acceptWorkflow("tests.yml"));
   const { actions, calls } = setUp(routes);
   await expect(actions.screenshots?.(pull({ sha: "sha1" }))).rejects.toThrow();
   await expect(actions.screenshots?.(pull({ sha: "sha1" }))).resolves.toBe("new");

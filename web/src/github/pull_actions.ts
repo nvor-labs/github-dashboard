@@ -1,8 +1,9 @@
 import type { Auth } from "../auth.ts";
 import type { Dashboard, MergeMethod, Project, PullActions, PullRequest } from "../model.ts";
 import { isRenovate, summarize } from "../model.ts";
-import { createApi, GitHubError } from "./api.ts";
+import { createApi } from "./api.ts";
 import { pullRequest } from "./read.ts";
+import { createScreenshotWorkflows, latestRunPath } from "./screenshot_workflow.ts";
 import { ActionError, describeAction, refusedWith, send as sendWrite, worded } from "./writes.ts";
 
 export { ActionError };
@@ -24,7 +25,6 @@ export const NOT_RENOVATE = "Only Renovate's own pull requests can be asked to r
 export const REBASE_LABEL = "rebase";
 /** The label that starts a repository's accept-screenshots workflow, which takes it off again when it ends. */
 export const SCREENSHOTS_LABEL = "accept-screenshots";
-const SCREENSHOTS_WORKFLOW = ".github/workflows/accept-screenshots.yml";
 const SCREENSHOTS_ARTIFACT = "new-screenshots";
 /** The differences themselves, which CI keeps also where it couldn't draw new screenshots to accept. */
 const DIFFERENCES_ARTIFACT = "visual-screenshots";
@@ -69,6 +69,7 @@ export function createPullActions(
   auth: Auth,
   dashboard: Dashboard,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  screenshotWorkflowOf = createScreenshotWorkflows(auth),
 ): PullActions {
   function projectOf(pull: Pick<PullRequest, "repo">): Pick<Project, "mergeMethod" | "autoMergeAllowed"> {
     const state = dashboard.state();
@@ -124,26 +125,6 @@ export function createPullActions(
       // Asked again next time round.
     }
     return { status: "pending" };
-  }
-
-  // Whether each repository has the workflow, asked once; a failed read is asked again next time.
-  const hasWorkflow = new Map<string, Promise<boolean>>();
-  function acceptsScreenshots(repo: string): Promise<boolean> {
-    let known = hasWorkflow.get(repo);
-    if (!known) {
-      known = createApi(auth)
-        .get(`repos/${repo}/contents/${SCREENSHOTS_WORKFLOW}`)
-        .then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof GitHubError && error.status === 404) return false;
-            hasWorkflow.delete(repo);
-            throw error;
-          },
-        );
-      hasWorkflow.set(repo, known);
-    }
-    return known;
   }
 
   return {
@@ -209,15 +190,14 @@ export function createPullActions(
 
     screenshots: (pull) =>
       worded(async () => {
-        if (pull.fromFork || !(await acceptsScreenshots(pull.repo))) return "none";
+        const workflow = pull.fromFork ? undefined : await screenshotWorkflowOf(pull.repo);
+        if (!workflow) return "none";
         const api = createApi(auth);
         const labels = await api.get<{ name: string }[]>(
           `repos/${pull.repo}/issues/${pull.number}/labels?per_page=100`,
         );
         if (labels.some((label) => label.name === SCREENSHOTS_LABEL)) return "accepting";
-        const runs = await api.get<{ workflow_runs: { id: number; status: string }[] }>(
-          `repos/${pull.repo}/actions/workflows/tests.yml/runs?head_sha=${pull.sha}&per_page=1`,
-        );
+        const runs = await api.get<{ workflow_runs: { id: number; status: string }[] }>(latestRunPath(pull, workflow));
         const run = runs.workflow_runs[0];
         if (run?.status !== "completed") return "none";
         const { artifacts } = await api.get<{ artifacts: { name: string; expired: boolean }[] }>(

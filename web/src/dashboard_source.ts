@@ -10,6 +10,7 @@ import { createPullActions } from "./github/pull_actions.ts";
 import { createRepositoryConfig } from "./github/repository_config.ts";
 import { createReviewService } from "./github/review.ts";
 import { createRunActions } from "./github/run_actions.ts";
+import { createScreenshotWorkflows } from "./github/screenshot_workflow.ts";
 import { createScreenshotService } from "./github/screenshots.ts";
 import { createSecretCopy } from "./github/secret_copy.ts";
 import type { Dashboard } from "./model.ts";
@@ -71,15 +72,17 @@ export async function makeActions(auth: Auth, dashboard: Dashboard, demo: boolea
       screenshots: demoScreenshots,
     };
   }
+  // Shared, so that each repository is asked once: the list has asked before a review of its screenshots opens.
+  const screenshotWorkflowOf = createScreenshotWorkflows(labelled(auth, "action.pull"));
   return {
     // Each labelled with what it is for, for the telemetry (telemetry.ts).
     review: createReviewService(labelled(auth, "review"), dashboard),
     repositories: createRepositoryConfig(labelled(auth, "settings"), dashboard),
     secrets: createSecretCopy(labelled(auth, "secrets")),
-    pulls: createPullActions(labelled(auth, "action.pull"), dashboard),
+    pulls: createPullActions(labelled(auth, "action.pull"), dashboard, undefined, screenshotWorkflowOf),
     runs: createRunActions(labelled(auth, "action.run"), dashboard),
     files: createFilesReader(createApi(labelled(auth, "review.files"))),
     image: createImageReader(labelled(auth, "review.image")),
-    screenshots: createScreenshotService(labelled(auth, "review.screenshots")),
+    screenshots: createScreenshotService(labelled(auth, "review.screenshots"), undefined, screenshotWorkflowOf),
   };
 }

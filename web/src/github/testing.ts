@@ -7,6 +7,25 @@ import type { Change, Connect, EventStream } from "./events.ts";
  */
 export type Routes = Record<string, unknown>;
 
+/**
+ * What the contents API answers for a repository's accept-screenshots.yml whose `workflow:` input is written as
+ * `workflow`: base64 with line breaks in it.
+ */
+export function acceptWorkflow(workflow: string): { type: string; encoding: string; content: string } {
+  const text = `name: Accept screenshots
+on:
+  pull_request:
+    types: [labeled]
+jobs:
+  accept:
+    uses: octocat/workflows/.github/workflows/accept-screenshots.yml@v1
+    with:
+      workflow: ${workflow}
+      app-id: 1
+`;
+  return { type: "file", encoding: "base64", content: btoa(text).replace(/.{60}/g, "$&\n") };
+}
+
 /** A request the fake GitHub was sent: its method, path, and body read as JSON. */
 export type SentRequest = { method: string; path: string; body: unknown };
 

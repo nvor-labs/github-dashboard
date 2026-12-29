@@ -3,12 +3,16 @@ import type { PullRequest, ScreenshotReport, ScreenshotService } from "../model.
 import { createApi, GitHubError } from "./api.ts";
 import { createRepoImageReader, ImageTooLargeError } from "./images.ts";
 import { parseScreenshotComment } from "./screenshot_comment.ts";
+import { createScreenshotWorkflows, DEFAULT_WORKFLOW, latestRunPath } from "./screenshot_workflow.ts";
 import { ActionError, worded } from "./writes.ts";
 
 /** Who CI's comment is by. Anyone can write one that looks like it. */
 const COMMENT_AUTHOR = "github-actions[bot]";
-/** The workflow that publishes the images and writes the comment, once tests.yml has finished. */
-const PUBLISH_WORKFLOW = "e2e-publish.yml";
+/**
+ * The workflows that publish the images and write the comment, once the tests have finished. A repository has one of
+ * them at most: they are asked for in this order.
+ */
+const PUBLISH_WORKFLOWS = ["publish-screenshots.yml", "e2e-publish.yml"];
 /** How long after the tests the publishing workflow may take to show up among the runs. */
 export const PUBLISH_GRACE_MS = 60_000;
 
@@ -25,13 +29,16 @@ function isCurrent(report: ScreenshotReport, run: Run | undefined, pull: PullReq
  * Reads the screenshot differences from the comment CI keeps on a pull request. The comment follows the tests by up to
  * a minute, and until then is of an earlier commit or run, so it is only `ready` once it is of the head's latest run.
  */
-export function createScreenshotService(auth: Auth, readImage = createRepoImageReader(auth)): ScreenshotService {
+export function createScreenshotService(
+  auth: Auth,
+  readImage = createRepoImageReader(auth),
+  screenshotWorkflowOf = createScreenshotWorkflows(auth),
+): ScreenshotService {
   const api = createApi(auth);
 
   async function latestRun(pull: PullRequest): Promise<Run | undefined> {
-    const { workflow_runs } = await api.get<{ workflow_runs: Run[] }>(
-      `repos/${pull.repo}/actions/workflows/tests.yml/runs?head_sha=${pull.sha}&per_page=1`,
-    );
+    const workflow = (await screenshotWorkflowOf(pull.repo)) ?? DEFAULT_WORKFLOW;
+    const { workflow_runs } = await api.get<{ workflow_runs: Run[] }>(latestRunPath(pull, workflow));
     return workflow_runs[0];
   }
 
@@ -46,22 +53,29 @@ export function createScreenshotService(auth: Auth, readImage = createRepoImageR
     return undefined;
   }
 
+  /** The latest runs of the repository's publishing workflow, or undefined when it has none. */
+  async function publishingRuns(repo: string): Promise<Run[] | undefined> {
+    for (const workflow of PUBLISH_WORKFLOWS) {
+      try {
+        const path = `repos/${repo}/actions/workflows/${workflow}/runs?per_page=5`;
+        return (await api.get<{ workflow_runs: Run[] }>(path)).workflow_runs;
+      } catch (error) {
+        if (!(error instanceof GitHubError && error.status === 404)) throw error;
+      }
+    }
+    return undefined;
+  }
+
   /** Whether a comment of `run` may still come. The publishing runs don't say which pull request they are for. */
   async function isPublishing(pull: PullRequest, run: Run | undefined): Promise<boolean> {
     if (!run) return false;
     if (run.status !== "completed") return true;
-    try {
-      const { workflow_runs } = await api.get<{ workflow_runs: Run[] }>(
-        `repos/${pull.repo}/actions/workflows/${PUBLISH_WORKFLOW}/runs?per_page=5`,
-      );
-      return (
-        workflow_runs.some((one) => one.status !== "completed") ||
-        Date.now() - Date.parse(run.updated_at ?? "") < PUBLISH_GRACE_MS
-      );
-    } catch (error) {
-      if (error instanceof GitHubError && error.status === 404) return false;
-      throw error;
-    }
+    const publishing = await publishingRuns(pull.repo);
+    if (!publishing) return false;
+    return (
+      publishing.some((one) => one.status !== "completed") ||
+      Date.now() - Date.parse(run.updated_at ?? "") < PUBLISH_GRACE_MS
+    );
   }
 
   return {
