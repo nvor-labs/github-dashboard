@@ -99,9 +99,14 @@ What each write is for (reading needs only read access to the same):
 
 A pull request that changes how something looks can fail its screenshot tests on purpose. In a repository with
 `.github/workflows/accept-screenshots.yml` on its default branch, the page shows **Review screenshots** on such a pull
-request, in the list (also on a phone) and in the review, once CI's latest finished run of `tests.yml` for its head
-commit has an unexpired `new-screenshots` artifact, or a `visual-screenshots` one, which can only be looked at. The page
-asks only for a pull request with a failed check, and remembers which repositories have the workflow.
+request, in the list (also on a phone) and in the review, once CI's latest run for its head commit has finished with an
+unexpired `new-screenshots` artifact, or a `visual-screenshots` one, which can only be looked at. The page asks only for
+a pull request with a failed check.
+
+Which workflow's runs those are is read from `accept-screenshots.yml` itself: the file name it passes as `workflow:` to
+the shared workflow, such as `ci.yml`, or `tests.yml` if it can't be read from there. Only runs for a pull request
+count, not one started by hand on the same commit. The page reads the file once per repository, so a change to it shows
+after a reload.
 
 The button opens each screenshot that differs beside its baseline, with swipe, onion skin and CI's own difference image
 as other ways to compare. Nothing is read for this until it is opened:
@@ -111,8 +116,9 @@ as other ways to compare. Nothing is read for this until it is opened:
 - The images it links to on raw.githubusercontent.com are read through api.github.com instead, so the content security
   policy stays as it is and private repositories work. Only images of the pull request's own repository are, at a commit
   or on `gh-pages`.
-- The comment comes up to a minute after the tests (`e2e-publish.yml`). Until it is of the head's latest run, the page
-  waits for it while that workflow is at it, or else says that the screenshots are out of date, and accepts nothing.
+- The comment comes up to a minute after the tests, from a workflow called `publish-screenshots.yml` or, where there is
+  none, `e2e-publish.yml`. Until it is of the head's latest run, the page waits for it while that workflow is at it, or
+  else says that the screenshots are out of date, and accepts nothing.
 - A repository without such a comment has nothing to show there, but its screenshots can still be accepted.
 
 **Accept screenshots**, in the same dialog, is for the commit whose screenshots are shown: if another arrives meanwhile

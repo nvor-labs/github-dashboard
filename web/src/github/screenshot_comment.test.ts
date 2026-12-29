@@ -98,6 +98,53 @@ test("reads several, of either kind of test, also where a name has spaces and fo
   });
 });
 
+// The comment devi's publish-screenshots.yml writes: no report to open, no difference images.
+test("reads devi's comment, whose run is told by its images alone", () => {
+  const repo = "nvor-labs/devi";
+  const raw = `https://raw.githubusercontent.com/${repo}`;
+  const folder = "pr-109/52418397128-1";
+  const baseline = "app/shared/src/jvmTest/screenshots/devices.png";
+  const body = `<!-- playwright-screenshots -->
+### Screenshots
+
+Drawn by [this run](https://github.com/${repo}/actions/runs/52418397128).
+
+#### Screens that don't match their baseline
+
+To commit the new images as the baselines, add the \`accept-screenshots\` label.
+
+${table("devices (ScreenshotTest)", image("expected", `${raw}/${SHA}/${baseline}`), image("actual", `${raw}/gh-pages/${folder}/devices_actual.png`), "")}
+${table("new-screen (ScreenshotTest)", "none yet", image("actual", `${raw}/gh-pages/${folder}/new-screen_actual.png`), "")}`;
+  expect(parseScreenshotComment(body, repo, 109)).toEqual({
+    reportUrl: undefined,
+    runId: 52418397128,
+    runAttempt: 1,
+    headSha: SHA,
+    mismatches: [
+      {
+        id: "0:devices (ScreenshotTest)",
+        title: "devices (ScreenshotTest)",
+        name: "devices",
+        suite: "ScreenshotTest",
+        baseline: { repo, ref: SHA, path: baseline },
+        actual: { repo, ref: "gh-pages", path: `${folder}/devices_actual.png` },
+        diff: undefined,
+        isNew: false,
+      },
+      {
+        id: "1:new-screen (ScreenshotTest)",
+        title: "new-screen (ScreenshotTest)",
+        name: "new-screen",
+        suite: "ScreenshotTest",
+        baseline: undefined,
+        actual: { repo, ref: "gh-pages", path: `${folder}/new-screen_actual.png` },
+        diff: undefined,
+        isNew: true,
+      },
+    ],
+  });
+});
+
 test("a screenshot is new where CI says it has no baseline yet, not where its baseline can't be told", () => {
   const reference = image("reference", `${VISUAL}/settings-new-reference.png`);
   const [fresh, unsafe] =

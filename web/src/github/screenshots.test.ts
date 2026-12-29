@@ -3,14 +3,16 @@ import { expect, test } from "vitest";
 import { pull } from "../components/testing.ts";
 import { MAX_IMAGE_BYTES } from "./images.ts";
 import { createScreenshotService, PUBLISH_GRACE_MS } from "./screenshots.ts";
-import { fakeGitHub, type Routes } from "./testing.ts";
+import { acceptWorkflow, fakeGitHub, type Routes } from "./testing.ts";
 
 const REPO = "octocat/weather-station";
 const SHA = "a".repeat(40);
 const OLD_SHA = "b".repeat(40);
 const COMMENTS = `repos/${REPO}/issues/1/comments`;
 const TESTS = `repos/${REPO}/actions/workflows/tests.yml/runs`;
-const PUBLISH = `repos/${REPO}/actions/workflows/e2e-publish.yml/runs`;
+const WORKFLOW_FILE = `repos/${REPO}/contents/.github/workflows/accept-screenshots.yml`;
+const PUBLISH = `repos/${REPO}/actions/workflows/publish-screenshots.yml/runs`;
+const E2E_PUBLISH = `repos/${REPO}/actions/workflows/e2e-publish.yml/runs`;
 const RUN_URL = `https://github.com/${REPO}/actions/runs/7`;
 const PULL = pull({ sha: SHA });
 
@@ -34,7 +36,7 @@ const said = (run: string, { sha = SHA, differs = true, login = "github-actions[
   ].join("\n"),
 });
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-/** The head's latest run of tests.yml: finished a while ago, unless said otherwise. */
+/** The head's latest run of its tests: finished a while ago, unless said otherwise. */
 const tests = (fields: Record<string, unknown> = {}) => ({
   workflow_runs: [
     { id: 7, run_attempt: 1, status: "completed", html_url: RUN_URL, updated_at: ago(60 * 60_000), ...fields },
@@ -43,7 +45,12 @@ const tests = (fields: Record<string, unknown> = {}) => ({
 const publish = (...states: string[]) => ({ workflow_runs: states.map((status) => ({ status })) });
 
 function setUp(routes: Routes) {
-  const github = fakeGitHub({ [TESTS]: tests(), [COMMENTS]: [], ...routes });
+  const github = fakeGitHub({
+    [WORKFLOW_FILE]: acceptWorkflow("tests.yml"),
+    [TESTS]: tests(),
+    [COMMENTS]: [],
+    ...routes,
+  });
   return { ...github, service: createScreenshotService(github.auth) };
 }
 
@@ -57,7 +64,38 @@ test("the differences are ready when CI's comment is of the head's latest run", 
   });
   expect(result.status === "ready" && result.report.mismatches.map((one) => one.name)).toEqual(["legend"]);
   // The same run Accept screenshots takes its images from, and nothing asked that isn't needed.
-  expect(calls.sort()).toEqual([`${TESTS}?head_sha=${SHA}&per_page=1`, `${COMMENTS}?per_page=100`]);
+  expect(calls.sort()).toEqual([
+    `${TESTS}?event=pull_request&head_sha=${SHA}&per_page=1`,
+    WORKFLOW_FILE,
+    `${COMMENTS}?per_page=100`,
+  ]);
+});
+
+test("the latest run is of the workflow the repository's accept-screenshots workflow names", async () => {
+  const { service, calls } = setUp({
+    [WORKFLOW_FILE]: acceptWorkflow("ci.yml"),
+    [`repos/${REPO}/actions/workflows/ci.yml/runs`]: tests(),
+    [COMMENTS]: [said("7-1")],
+  });
+  await expect(service.read(PULL)).resolves.toMatchObject({ status: "ready", report: { runId: 7 } });
+  expect(calls.some((call) => call.startsWith(TESTS))).toBe(false);
+});
+
+test.each([
+  ["doesn't say which workflow", { type: "file" }],
+  ["is gone", undefined],
+])("where the accept-screenshots workflow %s, the latest run is of tests.yml", async (_why, file) => {
+  const { service } = setUp({ [WORKFLOW_FILE]: file, [COMMENTS]: [said("7-1")] });
+  await expect(service.read(PULL)).resolves.toMatchObject({ status: "ready", report: { runId: 7 } });
+});
+
+test("a later run on the same commit that was started by hand doesn't make the comment out of date", async () => {
+  const { service } = setUp({
+    [TESTS]: tests({ id: 8 }),
+    [`${TESTS}?event=pull_request&head_sha=${SHA}&per_page=1`]: tests(),
+    [COMMENTS]: [said("7-1")],
+  });
+  await expect(service.read(PULL)).resolves.toMatchObject({ status: "ready", report: { runId: 7 } });
 });
 
 test("a comment by anyone but GitHub Actions isn't CI's", async () => {
@@ -89,6 +127,21 @@ test.each(["queued", "in_progress", "pending", "waiting"])(
     await expect(service.read(PULL)).resolves.toEqual({ status: "publishing", runUrl: RUN_URL });
   },
 );
+
+test("e2e-publish.yml is asked only where there is no publish-screenshots.yml", async () => {
+  const e2e = setUp({ [E2E_PUBLISH]: publish("in_progress") });
+  await expect(e2e.service.read(PULL)).resolves.toMatchObject({ status: "publishing" });
+
+  const both = setUp({ [PUBLISH]: publish("completed"), [E2E_PUBLISH]: publish("in_progress") });
+  await expect(both.service.read(PULL)).resolves.toMatchObject({ status: "unavailable" });
+  expect(both.calls.some((call) => call.startsWith(E2E_PUBLISH))).toBe(false);
+});
+
+test("a refusal to say what is publishing isn't taken for there being no such workflow", async () => {
+  const { service, calls } = setUp({ [PUBLISH]: () => Response.json({}, { status: 403 }) });
+  await expect(service.read(PULL)).rejects.toThrow("GitHub refused (403).");
+  expect(calls.some((call) => call.startsWith(E2E_PUBLISH))).toBe(false);
+});
 
 test("an earlier attempt of the same run on the same commit is out of date too", async () => {
   const { service } = setUp({
@@ -135,13 +188,17 @@ test("a head without a run of its own, such as the commit accepting made, has on
 });
 
 test("a repository that publishes no comment says so, also just after its tests", async () => {
-  // No route for the publishing workflow: GitHub answers 404, as for nvor-labs/countdown.
-  const { service } = setUp({ [TESTS]: tests({ updated_at: ago(1_000) }) });
+  // No route for either publishing workflow: GitHub answers 404, as for nvor-labs/countdown.
+  const { service, calls } = setUp({ [TESTS]: tests({ updated_at: ago(1_000) }) });
   await expect(service.read(PULL)).resolves.toEqual({
     status: "unavailable",
     reason: "CI published no screenshot differences for this commit.",
     runUrl: RUN_URL,
   });
+  expect(calls.filter((call) => call.includes("publish"))).toEqual([
+    `${PUBLISH}?per_page=5`,
+    `${E2E_PUBLISH}?per_page=5`,
+  ]);
 });
 
 test("a refusal is said in words for the user", async () => {
