@@ -23,10 +23,6 @@
 .review-images-unified.review-images-compared {
   grid-template-rows: none;
 }
-.review-images-compared > .review-image-pane {
-  min-height: auto;
-  overflow: visible;
-}
 .review-image-pane {
   margin: 0;
   min-width: 0;
@@ -114,4 +110,8 @@
   z-index: 3;
   background: var(--review-bg);
   border-top: 1px solid var(--review-border);
+}
+.review-images-compared > .review-image-pane {
+  min-height: auto;
+  overflow: visible;
 }
