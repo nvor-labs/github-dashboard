@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/preact";
+import { useState } from "preact/hooks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type {
   PullRequest,
@@ -44,8 +45,11 @@ const ready = (...mismatches: ScreenshotMismatch[]): ScreenshotDiffResult => ({
 const HEAD = "abc1234def";
 const failing = (sha = HEAD) => pull({ sha, checks: [{ name: "visual", state: "failed", url: undefined }] });
 
-/** The dialog as its hosts open it, on a pull request whose differences and state the test steers. */
-function setUp(first: ScreenshotDiffResult | Error, state: ScreenshotsState = "new") {
+/**
+ * The dialog as its hosts open it, on a pull request whose differences and state the test steers. With `closes`, the
+ * host takes it away when it asks to close, says what the action it keeps went through, and can open it again.
+ */
+function setUp(first: ScreenshotDiffResult | Error, state: ScreenshotsState = "new", closes = false) {
   const now = { result: first, state };
   const service = {
     read: vi.fn(async (_pull: PullRequest) => {
@@ -67,7 +71,27 @@ function setUp(first: ScreenshotDiffResult | Error, state: ScreenshotsState = "n
   const actions = { pulls, screenshots: service };
   function Host({ shown }: { shown: PullRequest }) {
     const screenshots = useScreenshots(shown, pulls);
-    return <ScreenshotReview pull={shown} screenshots={screenshots} action={useAction()} onClose={onClose} />;
+    const action = useAction();
+    const [open, setOpen] = useState(true);
+    if (!closes) return <ScreenshotReview pull={shown} screenshots={screenshots} action={action} onClose={onClose} />;
+    return open ? (
+      <ScreenshotReview
+        pull={shown}
+        screenshots={screenshots}
+        action={action}
+        onClose={() => {
+          onClose();
+          setOpen(false);
+        }}
+      />
+    ) : (
+      <>
+        {action.problem && <p role="alert">{action.problem}</p>}
+        <button type="button" disabled={action.busy !== undefined} onClick={() => setOpen(true)}>
+          {action.busy ? "Accepting…" : "Review screenshots"}
+        </button>
+      </>
+    );
   }
   const page = (shown: PullRequest) => (
     <ActionsContext.Provider value={actions}>
@@ -284,11 +308,13 @@ async function acceptNow() {
 }
 
 test("accepts the commit it shows, waits for CI, and says when the branch has moved on", async () => {
-  const { now, pulls, service, show } = setUp(ready(mismatch("legend")));
+  const { now, pulls, service, show, onClose } = setUp(ready(mismatch("legend")));
   await settle();
   now.state = "accepting";
   await acceptNow();
   expect(pulls.acceptScreenshots).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sha: HEAD }));
+  // It asks to close as soon as it is confirmed; this host keeps it open, to show what it says if opened meanwhile.
+  expect(onClose).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Accepting…" })).toBeTruthy();
   expect(screen.getByRole("status").textContent).toContain("CI is committing the new screenshots");
   now.state = "none";
@@ -316,27 +342,46 @@ test("says so when the workflow ended without accepting, and a later push isn't 
   expect(screen.getByRole("alert").textContent).toContain("New commits arrived");
 });
 
+test("closes as soon as accepting is confirmed, and the accept goes on beneath it", async () => {
+  let finish = () => {};
+  const { pulls, onClose } = setUp(ready(mismatch("legend")), "new", true);
+  pulls.acceptScreenshots.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+  await settle();
+  await click("Accept screenshots");
+  expect(onClose).not.toHaveBeenCalled();
+  await click("Confirm: commit new screenshots");
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(pulls.acceptScreenshots).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sha: HEAD }));
+  expect(screen.getByRole("button", { name: "Accepting…" })).toBeTruthy();
+  await act(async () => finish());
+  await settle();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("when CI ran again on the same commit, its new screenshots have to be seen before they are accepted", async () => {
   const ofAttempt = (runAttempt: number, name: string): ScreenshotDiffResult => ({
     status: "ready",
     report: { ...report(mismatch(name)), runId: 7, runAttempt },
   });
-  const { now, pulls } = setUp(ofAttempt(1, "legend"));
+  const { now, pulls } = setUp(ofAttempt(1, "legend"), "new", true);
   await settle();
   now.result = ofAttempt(2, "scale");
   await acceptNow();
   expect(pulls.acceptScreenshots).not.toHaveBeenCalled();
   expect(screen.getByRole("alert").textContent).toContain("CI ran again");
+  await click("Review screenshots");
   expect(images()).toEqual(["scale, baseline", "scale, this PR", "scale, difference"]);
   await acceptNow();
   expect(pulls.acceptScreenshots).toHaveBeenCalledOnce();
 });
 
-test("a refusal to accept is said in the dialog", async () => {
-  const { pulls } = setUp(ready(mismatch("legend")));
+test("a refusal to accept is said where the dialog was opened from, once it has closed", async () => {
+  const { pulls } = setUp(ready(mismatch("legend")), "new", true);
   pulls.acceptScreenshots.mockRejectedValue(new Error("New commits were pushed."));
   await settle();
   await acceptNow();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("alert").textContent).toContain("New commits were pushed.");
 });
 

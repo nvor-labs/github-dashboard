@@ -782,7 +782,7 @@ export function PullReview({
           onClose={() => setShowInfo(false)}
         />
       )}
-      {/* Open until it is closed, whatever becomes of the screenshots: it says so itself when they were accepted. */}
+      {/* Closes once accepting is confirmed; `accepting` is kept here, so how that goes shows here. */}
       {showScreenshots && (
         <ScreenshotReview
           pull={current}
