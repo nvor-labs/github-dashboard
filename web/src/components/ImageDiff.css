@@ -111,7 +111,7 @@
   background: var(--review-bg);
   border-top: 1px solid var(--review-border);
 }
-.review-images-compared > .review-image-pane {
+.review-images.review-images-compared > .review-image-pane {
   min-height: auto;
   overflow: visible;
 }
