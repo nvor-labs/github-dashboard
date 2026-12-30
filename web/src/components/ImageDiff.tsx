@@ -3,6 +3,7 @@ import { hasSide, imageType } from "../github/images.ts";
 import type { ChangedFile, FileImage, FileSide, PullRequest, ReadImage } from "../model.ts";
 import { reasonOf } from "./actions.tsx";
 import { ExternalLink } from "./ExternalLink.tsx";
+import { describeChange, diffImages } from "./pixel_diff.ts";
 import "./ImageDiff.css";
 
 /** Whether a file has no text diff because it is binary: GitHub gives no patch and counts no lines for it. */
@@ -81,7 +82,47 @@ function ImagePane({
   );
 }
 
-/** A changed image, before beside after (or above it, in the unified layout). */
+type Difference =
+  | { status: "comparing" }
+  | { status: "failed"; reason: string }
+  | { status: "done"; url: string; width: number; height: number; changed: number; total: number };
+
+/** Where the before and after images differ, pixel by pixel, drawn once both are read. */
+function DifferencePane({ before, after, name }: { before: string; after: string; name: string }) {
+  const [difference, setDifference] = useState<Difference>({ status: "comparing" });
+  useEffect(() => {
+    let active = true;
+    setDifference({ status: "comparing" });
+    diffImages(before, after).then(
+      (done) => active && setDifference({ status: "done", ...done }),
+      (error) => active && setDifference({ status: "failed", reason: reasonOf(error) }),
+    );
+    return () => {
+      active = false;
+    };
+  }, [before, after]);
+  return (
+    <figure class="review-image-pane review-image-difference" aria-label="Difference image">
+      <figcaption class="review-image-label">Difference</figcaption>
+      {difference.status === "comparing" ? (
+        <p class="review-image-note">Comparing pixels…</p>
+      ) : difference.status === "failed" ? (
+        <p class="review-image-note">The images could not be compared. {difference.reason}</p>
+      ) : (
+        <>
+          <div class="review-image-frame">
+            <img src={difference.url} alt={`${name}, where it changed`} />
+          </div>
+          <p class="review-image-meta">
+            {difference.width} × {difference.height} · {describeChange(difference.changed, difference.total)}
+          </p>
+        </>
+      )}
+    </figure>
+  );
+}
+
+/** A changed image, before beside after (or above it, in the unified layout), and where the two differ under them. */
 export function ImageDiff({
   pull,
   file,
@@ -119,11 +160,16 @@ export function ImageDiff({
       const state = previous[side];
       return state.status === "loaded" ? { ...previous, [side]: { ...state, width, height } } : previous;
     });
+  const { before, after } = sides;
+  const both = before.status === "loaded" && after.status === "loaded" ? { before, after } : undefined;
   return (
-    <div class={`review-images ${split ? "review-images-split" : "review-images-unified"}`}>
+    <div
+      class={`review-images ${split ? "review-images-split" : "review-images-unified"} ${both ? "review-images-compared" : ""}`}
+    >
       {(["before", "after"] as const).map((side) => (
         <ImagePane key={side} side={side} state={sides[side]} file={file} labelled={!split} onSize={sized(side)} />
       ))}
+      {both && <DifferencePane before={both.before.image.url} after={both.after.image.url} name={file.path} />}
     </div>
   );
 }
