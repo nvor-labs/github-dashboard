@@ -417,11 +417,17 @@ test("shows a changed image before beside after, and an added one with no before
   expect(container.querySelector(".review-images-split")).not.toBeNull();
   expect(container.querySelector(".review-split-divider")).not.toBeNull();
   expect(screen.getByRole("button", { name: "Wrap lines" })).toHaveProperty("disabled", true);
+  // Where the two differ is drawn under them; this test's browser can't draw, so it says so.
+  expect(screen.getByRole("figure", { name: "Difference image" })).not.toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole("figure", { name: "Difference image" }).textContent).toContain("could not be compared"),
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Next file" }));
   await waitFor(() => expect(container.querySelectorAll(".review-image-frame img")).toHaveLength(1));
   expect(screen.getByRole("figure", { name: "Before image" }).textContent).toContain("adds it");
   expect(image).not.toHaveBeenCalledWith(expect.anything(), icon, "before");
+  expect(screen.queryByRole("figure", { name: "Difference image" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Unified" }));
   await waitFor(() => expect(container.querySelector(".review-images-unified")).not.toBeNull());

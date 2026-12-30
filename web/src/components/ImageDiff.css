@@ -10,6 +10,19 @@
 .review-images-unified {
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
 }
+/* Once both sides are read, where they differ takes a row of its own under them, as wide as the two, and the rows
+   scroll together, each as tall as its image, rather than squeezing three images into the height of one. The row
+   covers the split divider, which is only about the two sides above. */
+.review-images-compared {
+  overflow: auto;
+  scrollbar-width: thin;
+  grid-auto-rows: auto;
+  align-content: start;
+}
+.review-images-split.review-images-compared,
+.review-images-unified.review-images-compared {
+  grid-template-rows: none;
+}
 .review-image-pane {
   margin: 0;
   min-width: 0;
@@ -36,6 +49,9 @@
 .review-image-after .review-image-label {
   color: var(--review-green);
 }
+.review-image-difference .review-image-label {
+  color: var(--review-purple);
+}
 /* A checkerboard behind the image, so transparent parts read as transparent, edged in the side's colour. */
 .review-image-frame {
   max-width: 100%;
@@ -54,6 +70,9 @@
 }
 .review-image-after .review-image-frame {
   border-color: var(--review-green);
+}
+.review-image-difference .review-image-frame {
+  border-color: var(--review-purple);
 }
 .review-image-frame img {
   display: block;
@@ -83,4 +102,16 @@
 }
 .review-binary a {
   color: var(--review-purple);
+}
+.review-images > .review-image-pane.review-image-difference {
+  grid-column: 1 / -1;
+  border-left: 0;
+  position: relative;
+  z-index: 3;
+  background: var(--review-bg);
+  border-top: 1px solid var(--review-border);
+}
+.review-images.review-images-compared > .review-image-pane {
+  min-height: auto;
+  overflow: visible;
 }
