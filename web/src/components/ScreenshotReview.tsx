@@ -24,7 +24,8 @@ function sameRun(one: ScreenshotDiffResult, other: ScreenshotDiffResult | undefi
 /**
  * How a pull request's screenshots differ from their baselines, as CI published it, in a dialog of its own: over the
  * list or over the review. They are accepted from here, but only for the commit they were read for: when the pull
- * request gets another, they stay on screen and nothing can be accepted until they are read again.
+ * request gets another, they stay on screen and nothing can be accepted until they are read again. Confirming the
+ * accept closes the dialog at once; the card or review that opened it shows how accepting goes, and why if it fails.
  */
 export function ScreenshotReview({
   pull,
@@ -181,18 +182,23 @@ export function ScreenshotReview({
                 state={screenshots.state}
                 busy={action.busy === "screenshots"}
                 disabled={moved || !seen || action.busy !== undefined}
-                onAccept={() =>
+                onAccept={() => {
+                  // Once confirmed, nothing is left to look at here: the dialog closes at once, and the action, which
+                  // whoever opened it keeps, goes on beneath it and says there how accepting went.
+                  const seenResult = result;
                   action.run("screenshots", async () => {
                     // CI may have run again on this same commit, and it is the latest run's that would be accepted.
                     const latest = await service?.read(shown);
-                    if (latest && !sameRun(latest, result)) {
-                      setResult(latest);
-                      throw new Error("CI ran again on this commit. Look at what it has now, then accept.");
+                    if (latest && !sameRun(latest, seenResult)) {
+                      throw new Error(
+                        "CI ran again on this commit, so nothing was accepted. Review the screenshots it has now, then accept.",
+                      );
                     }
                     await actions.pulls?.acceptScreenshots?.(shown);
                     screenshots.started();
-                  })
-                }
+                  });
+                  onClose();
+                }}
               />
             </span>
           )}

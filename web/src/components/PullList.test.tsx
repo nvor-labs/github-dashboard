@@ -898,43 +898,29 @@ test("differences that can only be looked at are offered on the card, and never 
   expect(screen.queryByRole("button", { name: /screenshots/ })).toBeNull();
 });
 
-test("accepting goes on showing on the card once the dialog is closed", async () => {
+test("the dialog closes as soon as accepting is confirmed, and accepting goes on showing on the card", async () => {
   const states: ScreenshotsState[] = ["new"];
   const { pulls } = withReview(states);
   fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
   await settle();
   states[0] = "accepting";
   fireEvent.click(dialogButton("Accept screenshots"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
   fireEvent.click(dialogButton("Confirm: commit new screenshots"));
-  fireEvent.click(dialogButton("Close screenshots"));
+  expect(screen.queryByRole("dialog")).toBeNull();
   await settle();
   expect(pulls.acceptScreenshots).toHaveBeenCalledOnce();
   expect((screen.getByRole("button", { name: "Accepting…" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("a refusal shows on the card once the dialog is closed", async () => {
+test("a refusal shows on the card once the dialog has closed", async () => {
   const { pulls } = withReview(["new"]);
   pulls.acceptScreenshots.mockRejectedValue(new Error("New commits were pushed."));
   fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
   await settle();
   fireEvent.click(dialogButton("Accept screenshots"));
   fireEvent.click(dialogButton("Confirm: commit new screenshots"));
-  fireEvent.click(dialogButton("Close screenshots"));
   await settle();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("alert").textContent).toBe("New commits were pushed.");
-});
-
-test("the dialog stays open when the new head has nothing to accept, to say what became of them", async () => {
-  const states: ScreenshotsState[] = ["new"];
-  const { show } = withReview(states);
-  fireEvent.click(await screen.findByRole("button", { name: "Review screenshots" }));
-  await settle();
-  states[0] = "accepting";
-  fireEvent.click(dialogButton("Accept screenshots"));
-  fireEvent.click(dialogButton("Confirm: commit new screenshots"));
-  await settle();
-  // Still in the same column: the board draws a card that changes columns anew.
-  show(pull({ sha: "new5678", mergeState: "conflicts", checks: checks("running") }));
-  await settle();
-  expect(screen.getByRole("dialog").textContent).toContain("moved on to new5678 while CI was accepting");
 });

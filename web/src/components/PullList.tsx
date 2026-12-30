@@ -693,7 +693,7 @@ export function PullRow({
         {done?.what === "rebaseAsked" && <span class="badge">Rebase requested</span>}
       </div>
       {reviewOpen && <PullReview initial={pull} pulls={reviewPulls ?? [pull]} onClose={() => setReviewOpen(false)} />}
-      {/* Open until it is closed, whatever becomes of the screenshots: it says so itself when they were accepted. */}
+      {/* Closes once accepting is confirmed; `accepting` is kept here, so how that goes shows here. */}
       {screenshotsOpen && (
         <ScreenshotReview
           pull={pull}
