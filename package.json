@@ -20,7 +20,7 @@
     "@octokit/request": "10.0.19",
     "diff2html": "3.8.34",
     "dompurify": "3.5.2",
-    "hono": "5.0.6",
+    "hono": "5.0.7",
     "marked": "18.4.5",
     "material-icon-theme": "5.41.0",
     "mqtt": "5.18.1",
