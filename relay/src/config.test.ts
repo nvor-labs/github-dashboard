@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { expect, test } from "vitest";
-import { readAppConfig, readAuthConfig, readTelegramConfig, readWebhookSecret } from "./config.ts";
+import { formatPasskey } from "../../shared/passkey.ts";
+import { readAppConfig, readAuthConfig, readSigningConfig, readTelegramConfig, readWebhookSecret } from "./config.ts";
 
 test("Telegram is optional, and needs both its settings", () => {
   expect(readTelegramConfig({})).toBeUndefined();
@@ -119,5 +120,57 @@ test("refuses a private key that isn't one, without quoting it", () => {
     expect(message).toContain("GITHUB_APP_PRIVATE_KEY must be");
     expect(message).not.toContain("c2VjcmV0");
     expect(message).not.toContain("not-a-key");
+  }
+});
+
+/** The line the dashboard's settings show for a passkey made on `rpId`. */
+function passkeyLine(rpId: string): string {
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  return formatPasskey({
+    credentialId: new Uint8Array(randomBytes(20)),
+    point: new Uint8Array(publicKey.export({ format: "der", type: "spki" }).subarray(-65)),
+    rpId,
+  });
+}
+
+test("release signing is optional, and a passkey alone is enough to try it", () => {
+  const auth = readAuthConfig(env);
+  const passkey = passkeyLine("github.vorkinn.org");
+  expect(readSigningConfig({}, auth)).toBeUndefined();
+  expect(readSigningConfig({ SIGNING_PASSKEY: "", SIGNED_RELEASES: "" }, auth)).toBeUndefined();
+  // For trying it before it is used.
+  expect(readSigningConfig({ SIGNING_PASSKEY: passkey }, auth)).toEqual({ passkey, repos: [] });
+  expect(readSigningConfig({ SIGNING_PASSKEY: ` ${passkey}\n` }, auth)).toEqual({ passkey, repos: [] });
+  expect(
+    readSigningConfig(
+      { SIGNING_PASSKEY: passkey, SIGNED_RELEASES: " nvor-labs/the-max-mix , octocat/weather-station," },
+      auth,
+    ),
+  ).toEqual({ passkey, repos: ["nvor-labs/the-max-mix", "octocat/weather-station"] });
+  // A relay without sign-in has no address to hold the passkey against.
+  expect(readSigningConfig({ SIGNING_PASSKEY: passkey }, undefined)).toEqual({ passkey, repos: [] });
+});
+
+test("refuses release signing that is half set or wrong", () => {
+  const auth = readAuthConfig(env);
+  const passkey = passkeyLine("github.vorkinn.org");
+  expect(() => readSigningConfig({ SIGNED_RELEASES: "nvor-labs/the-max-mix" }, auth)).toThrow(
+    "SIGNED_RELEASES needs SIGNING_PASSKEY",
+  );
+  for (const line of [
+    "not a key",
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHRoaXMgaXMgbm90IGEgcmVhbCBrZXk passkey:dGVzdA",
+  ]) {
+    expect(() => readSigningConfig({ SIGNING_PASSKEY: line }, auth), line).toThrow(
+      "SIGNING_PASSKEY must be the line the dashboard's settings show for a passkey",
+    );
+  }
+  expect(() => readSigningConfig({ SIGNING_PASSKEY: passkeyLine("example.com") }, auth)).toThrow(
+    "SIGNING_PASSKEY is for example.com, but PUBLIC_URL is github.vorkinn.org",
+  );
+  for (const repos of ["the-max-mix", "nvor-labs/the-max-mix/extra", "nvor-labs/the max mix", ",", "a/b;c/d"]) {
+    expect(() => readSigningConfig({ SIGNING_PASSKEY: passkey, SIGNED_RELEASES: repos }, auth), repos).toThrow(
+      "SIGNED_RELEASES must be a list of owner/name",
+    );
   }
 });

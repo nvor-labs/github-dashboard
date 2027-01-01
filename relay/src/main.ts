@@ -1,7 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
-import type { AppConfig, AuthConfig, TelegramConfig } from "./config.ts";
-import { readAppConfig, readAuthConfig, readTelegramConfig, readWebhookSecret } from "./config.ts";
+import type { AppConfig, AuthConfig, SigningConfig, TelegramConfig } from "./config.ts";
+import { readAppConfig, readAuthConfig, readSigningConfig, readTelegramConfig, readWebhookSecret } from "./config.ts";
 import { createHub } from "./events.ts";
 import { publishPresence } from "./presence.ts";
 import { createTelemetry, telemetryEnabled } from "./telemetry.ts";
@@ -12,10 +12,12 @@ const staticRoot = process.env.STATIC_ROOT ?? "dist/web";
 let auth: AuthConfig | undefined;
 let telegram: TelegramConfig | undefined;
 let githubApp: AppConfig | undefined;
+let signing: SigningConfig | undefined;
 try {
   auth = readAuthConfig(process.env);
   telegram = readTelegramConfig(process.env);
   githubApp = readAppConfig(process.env);
+  signing = readSigningConfig(process.env, auth);
 } catch (error) {
   // A wrong setting stops the relay here, with the reason and no stack trace.
   console.error(error instanceof Error ? error.message : error);
@@ -40,6 +42,7 @@ const app = createApp({
   webhookSecret,
   telegram,
   githubApp,
+  signing,
   hub,
   closing: closing.signal,
   telemetry,
@@ -59,6 +62,11 @@ const server = serve({ fetch: app.fetch, port }, (info) => {
       : webhookSecret
         ? "release runs set up: read as the GitHub App, then kept from its webhooks"
         : "release runs set up, but without webhooks they are only read again every few minutes",
+  );
+  console.log(
+    signing
+      ? `release signing set up for ${signing.repos.length} ${signing.repos.length === 1 ? "project" : "projects"}`
+      : "release signing not configured",
   );
   console.log(
     telemetry ? "telemetry on: one JSON line per request answered and sent (TELEMETRY=off stops it)" : "telemetry off",

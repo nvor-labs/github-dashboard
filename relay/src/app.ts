@@ -2,7 +2,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth.ts";
-import type { AppConfig, AuthConfig, TelegramConfig } from "./config.ts";
+import type { AppConfig, AuthConfig, SigningConfig, TelegramConfig } from "./config.ts";
 import { watchDeliveries } from "./deliveries.ts";
 import type { Hub } from "./events.ts";
 import { createHub, eventStream } from "./events.ts";
@@ -34,6 +34,8 @@ const PING_MS = 20_000;
  * pass their own. `hub` carries the changes from the webhook endpoint to the event streams, `pingMs` is how often a
  * stream sends a line to stay open, and `closing` ends every open stream when it fires, so the server can shut down.
  * With `telemetry`, every request the relay answers and every one it sends through `fetch` is logged (telemetry.ts).
+ * With `signing` it tells the pages which projects' releases have to be signed, and with what passkey; the signing
+ * itself is the page's, with the passkey of whoever is at it.
  *
  * The relay has no list of who may read the event stream, by design: in production the reverse proxy puts
  * /api/events behind Tinyauth like the page, and leaves /api/github/webhook open for GitHub, whose signature the
@@ -46,6 +48,7 @@ export function createApp(options: {
   webhookSecret?: string | undefined;
   telegram?: TelegramConfig | undefined;
   githubApp?: AppConfig | undefined;
+  signing?: SigningConfig | undefined;
   hub?: Hub;
   pingMs?: number;
   closing?: AbortSignal;
@@ -123,6 +126,13 @@ export function createApp(options: {
     c.header("Cache-Control", "no-store");
     const snapshot = await readStatus();
     return c.json(snapshot, snapshot.data ? 200 : 503);
+  });
+
+  // Which releases are signed, and with what passkey. Always an answer, so that a page can tell "nothing is signed"
+  // from a relay it couldn't reach.
+  app.get("/api/signing", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ passkey: options.signing?.passkey ?? null, repos: options.signing?.repos ?? [] });
   });
 
   app.route("/api/auth", authRoutes({ config: options.auth, fetch: fetcher }));

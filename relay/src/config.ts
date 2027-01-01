@@ -1,4 +1,5 @@
 import { createPrivateKey } from "node:crypto";
+import { parsePasskey } from "../../shared/passkey.ts";
 
 /** What the sign-in needs to know. All of it comes from the environment (see README.md, "Sign-in"). */
 export type AuthConfig = {
@@ -134,4 +135,50 @@ export function readAppConfig(env: Record<string, string | undefined>): AppConfi
   } catch {
     throw new Error("GITHUB_APP_PRIVATE_KEY must be the app's private key: the .pem file, as it is or in base64");
   }
+}
+
+/** Which releases are signed, and with what passkey (see README.md, "Signed releases"). Neither is a secret. */
+export type SigningConfig = {
+  /** The passkey as the dashboard's settings show it: an OpenSSH `.pub` line whose comment is its credential ID. */
+  passkey: string;
+  /** The repositories, as owner/name, whose releases have to be signed. Empty while the passkey is only tried. */
+  repos: string[];
+};
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Reads the release-signing settings. They are optional: with neither set the pages sign nothing. The passkey alone
+ * is for trying it before any release depends on it. Repositories without a passkey, a line that isn't a passkey's,
+ * or a passkey made on another address than the relay's are mistakes and throw, so the relay refuses to start: a
+ * passkey only answers on the site it was made for. Without sign-in (`auth`) there is no address to compare with.
+ */
+export function readSigningConfig(
+  env: Record<string, string | undefined>,
+  auth: AuthConfig | undefined,
+): SigningConfig | undefined {
+  const line = (env.SIGNING_PASSKEY ?? "").trim();
+  const list = (env.SIGNED_RELEASES ?? "").trim();
+  if (!line && !list) {
+    return undefined;
+  }
+  if (!line) {
+    throw new Error("SIGNED_RELEASES needs SIGNING_PASSKEY");
+  }
+  const passkey = parsePasskey(line);
+  if (!passkey) {
+    throw new Error("SIGNING_PASSKEY must be the line the dashboard's settings show for a passkey");
+  }
+  const host = auth ? new URL(auth.publicOrigin).hostname : undefined;
+  if (host !== undefined && passkey.rpId !== host) {
+    throw new Error(`SIGNING_PASSKEY is for ${passkey.rpId}, but PUBLIC_URL is ${host}`);
+  }
+  const repos = list
+    .split(",")
+    .map((repo) => repo.trim())
+    .filter((repo) => repo !== "");
+  if ((list && repos.length === 0) || repos.some((repo) => !REPO.test(repo))) {
+    throw new Error("SIGNED_RELEASES must be a list of owner/name");
+  }
+  return { passkey: line, repos };
 }
