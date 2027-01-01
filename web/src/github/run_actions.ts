@@ -1,9 +1,12 @@
 import { approval, BETA_INPUT, PROMOTE_WORKFLOW, type RawPendingDeployment } from "../../../shared/runs.ts";
 import type { Auth } from "../auth.ts";
-import type { Dashboard, Project, RunActions } from "../model.ts";
+import type { Dashboard, Project, ReleaseDraft, RunActions } from "../model.ts";
 import { BETA_TAG, RELEASE_TAG } from "../model.ts";
+import type { Passkeys } from "../signing/passkey.ts";
+import type { SigningSettings } from "../signing/settings.ts";
 import { type Api, createApi, GitHubError } from "./api.ts";
-import { ActionError, send as sendWrite, worded } from "./writes.ts";
+import { draftTag, pushTag } from "./signed_tag.ts";
+import { ActionError, describeAction, send as sendWrite, worded } from "./writes.ts";
 
 // What a finished job or run ends in when GitHub's re-run of its failed jobs runs it again (cancelled ones too).
 const RERUNNABLE = new Set(["failure", "timed_out", "cancelled"]);
@@ -17,15 +20,50 @@ type RawJob = { id: number; run_id: number; status: string; conclusion: string |
 type RawRelease = { tag_name: string; draft: boolean };
 type RawWorkflow = { id: number; path: string; state: string };
 
+/** What signing a release takes: what the relay says of it, and the browser's passkeys. */
+export type Signing = { settings: () => Promise<SigningSettings>; passkeys: Passkeys };
+
 /**
  * The actions on release runs and projects, as the signed-in user straight on api.github.com. Each one checks on
  * GitHub first that it still applies, as the page may be a moment behind, then sends its one write. How a run stands
  * afterwards the relay tells the page, as for every run; what the page reads itself (a new release, whether an
  * approval is still the user's to give) `dashboard` is told to read again. Nothing is retried: a write may have gone
  * through even when its answer didn't arrive.
+ *
+ * A project the relay lists as signed (`signing.settings`) is released with an annotated tag that the passkey signs,
+ * made here before the release is published; GitHub then uses the tag that exists. Every other project is released
+ * as before, with a tag GitHub makes. Whether a project signs is asked before anything else, and a relay that can't
+ * say stops the release: an unsigned release is never made for want of an answer. `now` is the clock, for the tag.
  */
-export function createRunActions(auth: Auth, dashboard: Pick<Dashboard, "changed">): RunActions {
+export function createRunActions(
+  auth: Auth,
+  dashboard: Pick<Dashboard, "changed">,
+  signing: Signing,
+  now: () => number = Date.now,
+): RunActions {
   const api = createApi(auth);
+
+  /** What the relay says of signing. Its failure is in words for the user already. */
+  async function signingSettings(): Promise<SigningSettings> {
+    try {
+      return await signing.settings();
+    } catch (error) {
+      throw new ActionError(wordsOf(error, "Can't tell whether this release has to be signed. Try again."));
+    }
+  }
+
+  /** Asks the passkey at once, before this returns; why it didn't sign is in words for the user already. */
+  function sign(draft: NonNullable<ReleaseDraft["signing"]>): Promise<string> {
+    let asked: Promise<string>;
+    try {
+      asked = signing.passkeys.sign(draft.passkey, draft.challenge);
+    } catch (error) {
+      asked = Promise.reject(error);
+    }
+    return asked.catch((error: unknown) => {
+      throw new ActionError(wordsOf(error, "The passkey didn't sign."));
+    });
+  }
 
   /** Sends one write; `needs` is the permission it takes, said if GitHub says the app hasn't got it. */
   function send(path: string, body: unknown, needs: string): Promise<Response> {
@@ -94,30 +132,68 @@ export function createRunActions(auth: Auth, dashboard: Pick<Dashboard, "changed
       });
     },
 
-    async nextRelease(project) {
-      let tag = "";
-      await act(async () => {
-        tag = (await planRelease(api, project)).tag;
+    nextRelease(project) {
+      return worded<ReleaseDraft>(async () => {
+        // First of all: without the relay's answer nothing is known, and nothing is asked of GitHub.
+        const settings = await signingSettings();
+        const signed = signs(settings, project);
+        if (signed && !settings.passkey) {
+          throw new ActionError("This project's releases are signed, but the relay has no passkey.");
+        }
+        const { tag } = await planRelease(api, project);
+        if (!signed || !settings.passkey) {
+          return { tag };
+        }
+        // Everything the signature needs is read now, so that the passkey can be asked straight from a click.
+        return { tag, signing: await draftTag(api, project.repo, { name: tag }, settings.passkey, now()) };
       });
-      return tag;
     },
 
-    release(project, tag) {
+    release(project, draft) {
+      const { tag, signing: tagDraft } = draft;
+      if (tagDraft && tagDraft.text.name !== tag) {
+        return Promise.reject(
+          new ActionError(`The signature is for ${tagDraft.text.name}, not ${tag}. Refresh the dashboard.`),
+        );
+      }
+      // Before anything is waited for: Safari only shows the passkey's prompt for a click that has just happened.
+      const signature = tagDraft ? sign(tagDraft) : undefined;
       return act(async () => {
+        // A prompt that was cancelled or timed out ends it here, before GitHub is asked anything.
+        const signed = await signature;
+        if (!tagDraft && signs(await signingSettings(), project)) {
+          throw new ActionError("This project's releases are signed. Refresh the dashboard and release again.");
+        }
         const plan = await planRelease(api, project);
         // Someone released in the meantime: the tag the user agreed to is no longer the next one.
         if (plan.tag !== tag) {
           throw new ActionError(`The next release is ${plan.tag} now, not ${tag}. Refresh the dashboard.`);
         }
-        // Without a target, GitHub makes the tag at the head of the default branch; it writes the notes itself. A
-        // beta is a pre-release that never becomes the latest release, which is the stable one.
-        await send(
-          `repos/${project.repo}/releases`,
-          project.betaReleases
-            ? { tag_name: tag, generate_release_notes: true, draft: false, prerelease: true, make_latest: "false" }
-            : { tag_name: tag, generate_release_notes: true, draft: false, prerelease: false },
-          "Contents",
-        );
+        // The signed tag is of the commit the draft named, wherever the default branch is by now.
+        if (tagDraft && signed !== undefined) {
+          await pushTag(auth, project.repo, tagDraft, signed);
+        }
+        // Without a target, GitHub makes the tag at the head of the default branch, or uses the tag that exists,
+        // which is the signed one; it writes the notes itself. A beta is a pre-release that never becomes the latest
+        // release, which is the stable one.
+        try {
+          await send(
+            `repos/${project.repo}/releases`,
+            project.betaReleases
+              ? { tag_name: tag, generate_release_notes: true, draft: false, prerelease: true, make_latest: "false" }
+              : { tag_name: tag, generate_release_notes: true, draft: false, prerelease: false },
+            "Contents",
+          );
+        } catch (error) {
+          if (!tagDraft) {
+            throw error;
+          }
+          // The tag is there, and has started the project's workflows: releasing again would only find it taken.
+          dashboard.changed({ kind: "release", repo: project.repo });
+          throw new ActionError(
+            `${tag} is signed and pushed, but its release wasn't published: ${describeAction(error)} Publish it from the tag on GitHub.`,
+          );
+        }
         // The tag starts the project's release workflow, whose run shows once the relay hears of it.
         dashboard.changed({ kind: "release", repo: project.repo });
       });
@@ -168,6 +244,16 @@ export function createRunActions(auth: Auth, dashboard: Pick<Dashboard, "changed
       });
     },
   };
+}
+
+/** Whether the relay lists the project among those whose releases are signed. GitHub's names ignore case. */
+function signs(settings: SigningSettings, project: Project): boolean {
+  const repo = project.repo.toLowerCase();
+  return settings.repos.some((one) => one.toLowerCase() === repo);
+}
+
+function wordsOf(error: unknown, otherwise: string): string {
+  return error instanceof Error && error.message ? error.message : otherwise;
 }
 
 /** The tag the project's next release gets, after checking that no tag of that name exists already. */

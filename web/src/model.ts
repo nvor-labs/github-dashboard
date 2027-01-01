@@ -4,8 +4,10 @@
  *
  * Times are ISO strings as GitHub gives them. Addresses ending in `Url` open the thing on github.com.
  */
+import type { Bytes, Passkey } from "../../shared/passkey.ts";
 import type { MergeState } from "../../shared/pulls.ts";
 import type { Approval, CheckState, Job, ReleaseRun } from "../../shared/runs.ts";
+import type { TagText } from "./signing/ssh.ts";
 
 export type { Approval, CheckState, Job, JobGraph, JobNode, ReleaseRun } from "../../shared/runs.ts";
 
@@ -360,15 +362,31 @@ export type RunActions = {
   rerunFailed(run: ReleaseRun): Promise<void>;
   /** Re-runs one failed or cancelled job of a finished run, with the jobs that need it. */
   rerunJob(run: ReleaseRun, job: Job): Promise<void>;
-  /** The tag the project's next release would get, once it is known that no such tag exists yet. */
-  nextRelease(project: Project): Promise<string>;
-  /** Publishes a release of the default branch with this tag and the notes GitHub writes for it. */
-  release(project: Project, tag: string): Promise<void>;
+  /**
+   * What the project's next release would be, once it is known that no such tag exists yet. For a project whose
+   * releases are signed, everything the signature needs is read here, so that nothing is left to wait for between
+   * the person's click and the passkey's prompt.
+   */
+  nextRelease(project: Project): Promise<ReleaseDraft>;
+  /**
+   * Publishes a release with the draft's tag and the notes GitHub writes for it: of the default branch, or, with
+   * `signing`, of the draft's commit, whose tag the passkey signs first.
+   */
+  release(project: Project, draft: ReleaseDraft): Promise<void>;
   /** The beta release Promote to prod would make stable: the newest one, if it isn't stable already. */
   nextPromotion(project: Project): Promise<string>;
   /** Starts the project's Promote workflow for this release tag (a beta, for a project that releases betas). */
   promote(project: Project, tag: string): Promise<void>;
 };
+
+/**
+ * An annotated tag that waits for its signature: its text, the first line of the commit's message to show the person
+ * what they sign, the passkey to ask, and what to ask it (the challenge, worked out from the text).
+ */
+export type TagDraft = { text: TagText; commitTitle: string; passkey: Passkey; challenge: Bytes };
+
+/** What the next release would be. With `signing`, its tag has to be signed first. */
+export type ReleaseDraft = { tag: string; signing?: TagDraft };
 
 /** A release tag that Promote takes: a plain version with its `v`, such as v1.2.3. */
 export const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;

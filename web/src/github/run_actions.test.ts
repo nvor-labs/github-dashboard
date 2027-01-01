@@ -2,17 +2,32 @@ import { expect, test, vi } from "vitest";
 import { PROMOTE_WORKFLOW } from "../../../shared/runs.ts";
 import type { Auth } from "../auth.ts";
 import { project, run } from "../components/testing.ts";
-import type { Approval, Job } from "../model.ts";
+import type { Approval, Job, ReleaseDraft } from "../model.ts";
+import type { SigningSettings } from "../signing/settings.ts";
+import { sshSignature, tagObjectId } from "../signing/ssh.ts";
+import { pretendPasskey } from "../signing/testing.ts";
 import { APPROVED_COMMENT, createRunActions, latestBeta, nextTag, REJECTED_COMMENT, stableOf } from "./run_actions.ts";
 import { describeAction } from "./writes.ts";
 
 type Sent = { method: string; path: string; body: unknown };
 
+/** 2027-01-01T21:00:00Z, and a little. */
+const NOW = 1_798_837_200_456;
+const pretend = pretendPasskey();
+const UNREACHABLE = "Can't reach the relay to see whether this release has to be signed. Try again.";
+/** What the relay says of a setup where nothing is signed, which is every test's unless it says otherwise. */
+const unsigned = async (): Promise<SigningSettings> => ({ passkey: pretend.passkey, repos: [] });
+
 /**
  * Run actions on a fake GitHub. `routes` answer by method and path (`GET repos/...`, query left off), with JSON or
- * a function for anything else; anything not there is a 404. `sent` are the requests that changed something.
+ * a function for anything else, which is given the request's body; anything not there is a 404. `sent` are the
+ * requests that changed something. `settings` is what the relay says of signing, and `sign` the passkey: the pretend
+ * one, which answers at once.
  */
-function setUp(routes: Record<string, unknown>) {
+function setUp(routes: Record<string, unknown>, settings: () => Promise<SigningSettings> = unsigned) {
+  const sign = vi.fn((passkey: SigningSettings["passkey"] & object, challenge: Uint8Array<ArrayBuffer>) =>
+    sshSignature(passkey, challenge, pretend.assert(challenge)),
+  );
   const asked: Sent[] = [];
   const auth: Auth = {
     state: () => ({ status: "signedIn" }),
@@ -28,14 +43,21 @@ function setUp(routes: Record<string, unknown>) {
         return Response.json({ message: "Not Found" }, { status: 404 });
       }
       return typeof route === "function"
-        ? await route()
+        ? await route(body)
         : Response.json(route, { status: method === "GET" ? 200 : 201 });
     },
   };
   const dashboard = { changed: vi.fn() };
+  const passkeys = {
+    create: async () => {
+      throw new Error("No test creates a passkey");
+    },
+    sign,
+  };
   return {
-    actions: createRunActions(auth, dashboard),
+    actions: createRunActions(auth, dashboard, { settings, passkeys }, () => NOW),
     dashboard,
+    sign,
     asked,
     sent: () => asked.filter((one) => one.method !== "GET"),
   };
@@ -213,7 +235,7 @@ const releaseRoutes = (more: Record<string, unknown> = {}) => ({
 test("the next release is the next minor of the published ones, unless that tag exists", async () => {
   const { actions, asked } = setUp(releaseRoutes());
   // A draft doesn't count.
-  expect(await actions.nextRelease(project())).toBe("v1.3.0");
+  expect(await actions.nextRelease(project())).toEqual({ tag: "v1.3.0" });
   expect(asked.map((one) => `${one.method} ${one.path}`)).toEqual([
     `GET ${RELEASES}?per_page=100`,
     `GET repos/${REPO}/git/ref/tags/v1.3.0`,
@@ -226,8 +248,9 @@ test("the next release is the next minor of the published ones, unless that tag 
 });
 
 test("releasing checks again and publishes in one call, leaving the branch and the notes to GitHub", async () => {
-  const { actions, sent, dashboard } = setUp(releaseRoutes());
-  await actions.release(project(), "v1.3.0");
+  const { actions, sent, dashboard, sign } = setUp(releaseRoutes());
+  await actions.release(project(), { tag: "v1.3.0" });
+  expect(sign).not.toHaveBeenCalled();
   expect(sent()).toEqual([
     {
       method: "POST",
@@ -242,7 +265,7 @@ test("releasing checks again and publishes in one call, leaving the branch and t
 
 test("the first release is published the same way", async () => {
   const { actions, sent } = setUp(releaseRoutes({ [`GET ${RELEASES}`]: [] }));
-  await actions.release(project(), "v1.0.0");
+  await actions.release(project(), { tag: "v1.0.0" });
   expect(sent()[0]?.body).toEqual({
     tag_name: "v1.0.0",
     generate_release_notes: true,
@@ -253,7 +276,7 @@ test("the first release is published the same way", async () => {
 
 test("releasing a tag that is no longer the next one is refused", async () => {
   const { actions, sent } = setUp(releaseRoutes());
-  await expect(actions.release(project(), "v1.2.0")).rejects.toThrow(
+  await expect(actions.release(project(), { tag: "v1.2.0" })).rejects.toThrow(
     "The next release is v1.3.0 now, not v1.2.0. Refresh the dashboard.",
   );
   expect(sent()).toEqual([]);
@@ -261,7 +284,7 @@ test("releasing a tag that is no longer the next one is refused", async () => {
 
 test("a release whose publishing failed says it may have gone through", async () => {
   const { actions } = setUp(releaseRoutes({ [`POST ${RELEASES}`]: () => new Response(null, { status: 502 }) }));
-  await expect(actions.release(project(), "v1.3.0")).rejects.toThrow(
+  await expect(actions.release(project(), { tag: "v1.3.0" })).rejects.toThrow(
     "GitHub is having trouble (502). It may have gone through: check GitHub before trying again.",
   );
 });
@@ -344,9 +367,9 @@ const betaRoutes = (more: Record<string, unknown> = {}) => ({
 test("a project that releases betas creates the next minor as a beta pre-release, never the latest", async () => {
   const { actions, sent, asked } = setUp(betaRoutes());
   // Above every version, betas too; the rolling `beta` release is no version.
-  expect(await actions.nextRelease(beta)).toBe("v2.94.0-beta");
+  expect(await actions.nextRelease(beta)).toEqual({ tag: "v2.94.0-beta" });
   expect(asked.at(-1)?.path).toBe(`repos/${REPO}/git/ref/tags/v2.94.0-beta`);
-  await actions.release(beta, "v2.94.0-beta");
+  await actions.release(beta, { tag: "v2.94.0-beta" });
   expect(sent()).toEqual([
     {
       method: "POST",
@@ -360,6 +383,224 @@ test("a project that releases betas creates the next minor as a beta pre-release
       },
     },
   ]);
+});
+
+const COMMIT = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+const MOVED = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c";
+const BETA_BODY = {
+  tag_name: "v2.94.0-beta",
+  generate_release_notes: true,
+  draft: false,
+  prerelease: true,
+  make_latest: "false",
+};
+const signs = async (): Promise<SigningSettings> => ({ passkey: pretend.passkey, repos: [REPO] });
+
+type TagBody = { tag: string; message: string; object: string; type: string; tagger: Record<string, string> };
+
+/** The hash of the tag GitHub makes of a `git/tags` request, if it writes it as git does and changes nothing. */
+function stored(body: TagBody): Promise<string> {
+  const seconds = Date.parse(body.tagger.date ?? "") / 1000;
+  return tagObjectId(
+    `object ${body.object}\ntype ${body.type}\ntag ${body.tag}\n` +
+      `tagger ${body.tagger.name} <${body.tagger.email}> ${seconds} +0000\n\n${body.message}`,
+  );
+}
+
+/** A beta project whose releases are signed: what is read for the tag, and a GitHub that keeps the tag as sent. */
+const signedRoutes = (more: Record<string, unknown> = {}): Record<string, unknown> =>
+  betaRoutes({
+    [`GET repos/${REPO}/commits/main`]: {
+      sha: COMMIT,
+      commit: { message: "Merge pull request #12 from octocat/rain\n\nCount the rain" },
+    },
+    "GET user": { id: 1, login: "octocat" },
+    [`POST repos/${REPO}/git/tags`]: async (body: TagBody) =>
+      Response.json({ sha: await stored(body) }, { status: 201 }),
+    [`POST repos/${REPO}/git/refs`]: { ref: "refs/tags/v2.94.0-beta" },
+    ...more,
+  });
+
+/** The draft of a signed project's next release, checked to be one that is signed. */
+async function drafted(actions: ReturnType<typeof setUp>["actions"]): Promise<ReleaseDraft> {
+  const draft = await actions.nextRelease(beta);
+  expect(draft.signing?.text.commit).toBe(COMMIT);
+  return draft;
+}
+
+test("a signed project's next release is drafted with everything its signature needs, after the relay was asked", async () => {
+  const { actions, asked, sign } = setUp(signedRoutes(), signs);
+  const draft = await actions.nextRelease(beta);
+  expect(draft).toMatchObject({
+    tag: "v2.94.0-beta",
+    signing: {
+      text: {
+        name: "v2.94.0-beta",
+        commit: COMMIT,
+        tagger: { name: "octocat", email: "1+octocat@users.noreply.github.com" },
+        at: 1_798_837_200,
+      },
+      commitTitle: "Merge pull request #12 from octocat/rain",
+      passkey: pretend.passkey,
+    },
+  });
+  // Only read so far: the passkey is asked once the person has agreed.
+  expect(asked.every((one) => one.method === "GET")).toBe(true);
+  expect(sign).not.toHaveBeenCalled();
+});
+
+test("which projects sign goes by the repository's name, however it is capitalised", async () => {
+  const { actions } = setUp(signedRoutes(), async () => ({
+    passkey: pretend.passkey,
+    repos: ["Octocat/Weather-Station"],
+  }));
+  expect((await actions.nextRelease(beta)).signing).toBeDefined();
+});
+
+test("a signed release signs, pushes the tag, then publishes it", async () => {
+  const { actions, sent, sign, dashboard } = setUp(signedRoutes(), signs);
+  const draft = await drafted(actions);
+  await actions.release(beta, draft);
+  expect(sign).toHaveBeenCalledExactlyOnceWith(pretend.passkey, draft.signing?.challenge);
+  expect(sent().map((one) => one.path)).toEqual([`repos/${REPO}/git/tags`, `repos/${REPO}/git/refs`, RELEASES]);
+  const [tag, ref, release] = sent();
+  expect(tag?.body).toMatchObject({
+    tag: "v2.94.0-beta",
+    object: COMMIT,
+    type: "commit",
+    tagger: { name: "octocat", email: "1+octocat@users.noreply.github.com", date: "2027-01-01T21:00:00Z" },
+  });
+  expect((tag?.body as TagBody | undefined)?.message).toMatch(
+    /^v2\.94\.0-beta\n-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+\n-----END SSH SIGNATURE-----$/,
+  );
+  expect(ref?.body).toEqual({ ref: "refs/tags/v2.94.0-beta", sha: await stored(tag?.body as TagBody) });
+  // The same as for an unsigned beta: GitHub uses the tag that exists.
+  expect(release?.body).toEqual(BETA_BODY);
+  expect(dashboard.changed).toHaveBeenCalledExactlyOnceWith({ kind: "release", repo: REPO });
+});
+
+test("the passkey is asked before anything goes to GitHub", async () => {
+  const { actions, asked, sign } = setUp(signedRoutes(), signs);
+  const draft = await drafted(actions);
+  const before = asked.length;
+  let answer: (signature: string) => void = () => {};
+  sign.mockImplementationOnce(
+    (passkey, challenge) =>
+      new Promise((resolve) => {
+        answer = () => resolve(sshSignature(passkey, challenge, pretend.assert(challenge)));
+      }),
+  );
+
+  const releasing = actions.release(beta, draft);
+  // Within the call itself, which is within the click: Safari only shows the prompt for a click that just happened.
+  expect(sign).toHaveBeenCalledOnce();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // While the prompt is open, nothing is asked of GitHub, not even to read.
+  expect(asked.length).toBe(before);
+
+  answer("");
+  await releasing;
+  expect(asked.length).toBeGreaterThan(before);
+});
+
+test("a cancelled signature releases nothing", async () => {
+  const { actions, asked, sent, sign, dashboard } = setUp(signedRoutes(), signs);
+  const draft = await drafted(actions);
+  const before = asked.length;
+  sign.mockRejectedValueOnce(new Error("Signing was cancelled or ran out of time."));
+  await expect(actions.release(beta, draft)).rejects.toThrow(/^Signing was cancelled or ran out of time\.$/);
+  expect(sent()).toEqual([]);
+  expect(asked.length).toBe(before);
+  expect(dashboard.changed).not.toHaveBeenCalled();
+});
+
+test("main moving on doesn't change what is released", async () => {
+  const routes = signedRoutes();
+  const { actions, asked, sent } = setUp(routes, signs);
+  const draft = await drafted(actions);
+  const before = asked.length;
+  routes[`GET repos/${REPO}/commits/main`] = { sha: MOVED, commit: { message: "Something nobody was asked about" } };
+
+  await actions.release(beta, draft);
+  expect((sent()[0]?.body as TagBody | undefined)?.object).toBe(COMMIT);
+  expect(JSON.stringify(sent())).not.toContain(MOVED);
+  // The head isn't even read again, and the release names no branch: GitHub takes the tag, which is of that commit.
+  expect(asked.slice(before).map((one) => one.path)).not.toContain(`repos/${REPO}/commits/main`);
+  expect(sent()[2]?.body).toEqual(BETA_BODY);
+});
+
+test("a tag taken while signing is refused", async () => {
+  const routes = signedRoutes();
+  const { actions, sent } = setUp(routes, signs);
+  const draft = await drafted(actions);
+  routes[`GET ${RELEASES}`] = [{ tag_name: "v2.94.0-beta", draft: false }];
+  await expect(actions.release(beta, draft)).rejects.toThrow(
+    "The next release is v2.95.0-beta now, not v2.94.0-beta. Refresh the dashboard.",
+  );
+  expect(sent()).toEqual([]);
+});
+
+test("a relay that doesn't answer stops the release", async () => {
+  const unreachable = async () => {
+    throw new Error(UNREACHABLE);
+  };
+  // Signed or not isn't known, so neither kind of project is released.
+  for (const which of [beta, project()]) {
+    const { actions, asked, sent } = setUp({ ...signedRoutes(), ...releaseRoutes() }, unreachable);
+    await expect(actions.nextRelease(which)).rejects.toThrow(UNREACHABLE);
+    // Nor by a caller that skips the draft.
+    await expect(actions.release(which, { tag: "v1.3.0" })).rejects.toThrow(UNREACHABLE);
+    expect(sent()).toEqual([]);
+    expect(asked).toEqual([]);
+  }
+});
+
+test("a project that signs, with no passkey set", async () => {
+  const { actions, sent } = setUp(signedRoutes(), async () => ({ passkey: undefined, repos: [REPO] }));
+  await expect(actions.nextRelease(beta)).rejects.toThrow(
+    "This project's releases are signed, but the relay has no passkey.",
+  );
+  expect(sent()).toEqual([]);
+});
+
+test("a project that signs is never released without its signature", async () => {
+  const { actions, sent, sign } = setUp(signedRoutes(), signs);
+  await expect(actions.release(beta, { tag: "v2.94.0-beta" })).rejects.toThrow(
+    "This project's releases are signed. Refresh the dashboard and release again.",
+  );
+  // Nor with a signature made for another tag than the one released.
+  const draft = await drafted(actions);
+  await expect(actions.release(beta, { ...draft, tag: "v2.95.0-beta" })).rejects.toThrow(
+    "The signature is for v2.94.0-beta, not v2.95.0-beta. Refresh the dashboard.",
+  );
+  expect(sign).not.toHaveBeenCalled();
+  expect(sent()).toEqual([]);
+});
+
+test("a tag GitHub stored differently is not released", async () => {
+  const { actions, sent, dashboard } = setUp(
+    signedRoutes({ [`POST repos/${REPO}/git/tags`]: { sha: "0".repeat(40) } }),
+    signs,
+  );
+  await expect(actions.release(beta, await drafted(actions))).rejects.toThrow(
+    "GitHub changed the signed tag, so its signature no longer holds. Nothing was released.",
+  );
+  expect(sent().map((one) => one.path)).toEqual([`repos/${REPO}/git/tags`]);
+  expect(dashboard.changed).not.toHaveBeenCalled();
+});
+
+test("a signed tag whose release failed says so", async () => {
+  const { actions, sent, dashboard } = setUp(
+    signedRoutes({ [`POST ${RELEASES}`]: () => Response.json({ message: "Validation Failed" }, { status: 422 }) }),
+    signs,
+  );
+  await expect(actions.release(beta, await drafted(actions))).rejects.toThrow(
+    "v2.94.0-beta is signed and pushed, but its release wasn't published: GitHub refused: Validation Failed. " +
+      "Publish it from the tag on GitHub.",
+  );
+  expect(sent().map((one) => one.path)).toEqual([`repos/${REPO}/git/tags`, `repos/${REPO}/git/refs`, RELEASES]);
+  // The tag has started the project's workflows, so there is something new to read.
+  expect(dashboard.changed).toHaveBeenCalledExactlyOnceWith({ kind: "release", repo: REPO });
 });
 
 test("Promote to prod picks the newest beta and starts Promote with it as its beta input", async () => {

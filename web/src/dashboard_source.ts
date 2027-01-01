@@ -14,6 +14,8 @@ import { createScreenshotWorkflows } from "./github/screenshot_workflow.ts";
 import { createScreenshotService } from "./github/screenshots.ts";
 import { createSecretCopy } from "./github/secret_copy.ts";
 import type { Dashboard } from "./model.ts";
+import { browserPasskeys } from "./signing/passkey.ts";
+import { createSigningSettings } from "./signing/settings.ts";
 import { labelled } from "./telemetry.ts";
 
 /**
@@ -80,7 +82,11 @@ export async function makeActions(auth: Auth, dashboard: Dashboard, demo: boolea
     repositories: createRepositoryConfig(labelled(auth, "settings"), dashboard),
     secrets: createSecretCopy(labelled(auth, "secrets")),
     pulls: createPullActions(labelled(auth, "action.pull"), dashboard, undefined, screenshotWorkflowOf),
-    runs: createRunActions(labelled(auth, "action.run"), dashboard),
+    // One of each for every release: the relay is asked once which projects sign, and the answer kept.
+    runs: createRunActions(labelled(auth, "action.run"), dashboard, {
+      settings: createSigningSettings(),
+      passkeys: browserPasskeys(),
+    }),
     files: createFilesReader(createApi(labelled(auth, "review.files"))),
     image: createImageReader(labelled(auth, "review.image")),
     screenshots: createScreenshotService(labelled(auth, "review.screenshots"), undefined, screenshotWorkflowOf),
