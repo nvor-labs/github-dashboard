@@ -9,7 +9,7 @@ import { readHidden, useDashboardState, useNow } from "./components/hooks.ts";
 import { Logo } from "./components/Logo.tsx";
 import { NotificationCentre } from "./components/NotificationCentre.tsx";
 import { ServiceStatus, useServiceStatus } from "./components/ServiceStatus.tsx";
-import { Settings } from "./components/Settings.tsx";
+import { Settings, type Signing } from "./components/Settings.tsx";
 import type { Dashboard } from "./model.ts";
 import {
   addNotificationHistory,
@@ -18,6 +18,8 @@ import {
   type Notifier,
   readNotificationHistory,
 } from "./notifications.ts";
+import { browserPasskeys } from "./signing/passkey.ts";
+import { createSigningSettings } from "./signing/settings.ts";
 
 /** How often a page that can't reach the sign-in service asks again. */
 const UNAVAILABLE_RETRY_MS = 30_000;
@@ -31,7 +33,8 @@ export interface DemoPull {
 
 /**
  * The page: sign-in, and behind it the dashboard. Without `actions` the dashboard only shows. `pull` is set on a pull
- * request's demo.
+ * request's demo. The demo's settings have no release signing: it is on github.io, where a passkey would be real but
+ * useless.
  */
 export function App({
   auth,
@@ -39,6 +42,7 @@ export function App({
   actions,
   demo = false,
   notifier,
+  signing,
   pull,
 }: {
   auth: Auth;
@@ -47,6 +51,8 @@ export function App({
   demo?: boolean;
   /** Shows the desktop notifications. Left out, the browser's, as the settings page sets them. */
   notifier?: Notifier | undefined;
+  /** The passkey that signs releases, for the settings. Left out, the browser's and the relay's. Never in the demo. */
+  signing?: Signing | undefined;
   pull?: DemoPull | undefined;
 }) {
   const state = useAuthState(auth);
@@ -111,7 +117,14 @@ export function App({
         </p>
       )}
       {signedIn ? (
-        <SignedIn auth={auth} dashboard={dashboard} actions={actions} notifier={notifier} />
+        <SignedIn
+          auth={auth}
+          dashboard={dashboard}
+          actions={actions}
+          notifier={notifier}
+          signing={signing}
+          demo={demo}
+        />
       ) : (
         <>
           <header class="top">
@@ -152,17 +165,25 @@ function SignedIn({
   dashboard,
   actions,
   notifier: given,
+  signing: givenSigning,
+  demo,
 }: {
   auth: Auth;
   dashboard: Dashboard;
   actions: Actions | undefined;
   notifier: Notifier | undefined;
+  signing: Signing | undefined;
+  demo: boolean;
 }) {
   const state = useDashboardState(dashboard);
   const now = useNow();
   const { refresh, pending } = useRefresh(dashboard);
   const page = usePage();
   const notifier = useMemo(() => given ?? createNotifier({ hidden: readHidden }), [given]);
+  const signing = useMemo(
+    () => (demo ? undefined : (givenSigning ?? { passkeys: browserPasskeys(), settings: createSigningSettings() })),
+    [demo, givenSigning],
+  );
   const [notices, setNotices] = useState(readNotificationHistory);
   const status = useServiceStatus();
   const [statusOpen, setStatusOpen] = useState(false);
@@ -230,7 +251,7 @@ function SignedIn({
       </header>
       <main class={commandCentre ? "command-main" : undefined}>
         {page === "settings" ? (
-          <Settings notifier={notifier} />
+          <Settings notifier={notifier} signing={signing} />
         ) : (
           <ActionsContext.Provider value={actions}>
             <BackgroundProvider>

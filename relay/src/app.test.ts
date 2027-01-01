@@ -23,3 +23,19 @@ test("serves the built page with a strict content security policy", async () => 
   expect(csp).toContain("connect-src 'self' https://api.github.com");
   expect(csp).toContain("frame-ancestors 'none'");
 });
+
+test("tells the page which releases are signed, and with what passkey", async () => {
+  const bare = await app.request("/api/signing");
+  expect(bare.status).toBe(200);
+  expect(bare.headers.get("cache-control")).toBe("no-store");
+  expect(await bare.json()).toEqual({ passkey: null, repos: [] });
+
+  const signing = {
+    passkey: "sk-ecdsa-sha2-nistp256@openssh.com AAAA passkey:dGVzdA",
+    repos: ["nvor-labs/the-max-mix"],
+  };
+  const response = await createApp({ staticRoot, signing }).request("/api/signing");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual(signing);
+});

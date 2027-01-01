@@ -1474,6 +1474,21 @@ h1 .home {
   gap: 0.5rem;
 }
 
+/* A passkey's line, or a signature: to read and to copy, as it is. */
+.signing-text {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.625rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  word-break: break-all;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  resize: vertical;
+}
+
 /* Public GitHub health uses the dashboard's existing state colours and surfaces. */
 .service-control {
   margin: 0;

@@ -10,19 +10,29 @@ import {
   readSettings,
   writeSettings,
 } from "../notifications.ts";
+import type { Passkeys } from "../signing/passkey.ts";
+import type { SigningSettings } from "../signing/settings.ts";
 import { chooseTheme, rememberedTheme, THEMES, type Theme } from "../theme.ts";
+import { PasskeySetup } from "./PasskeySetup.tsx";
+
+/** What the release-signing section needs: the browser's passkeys, and what the relay says of signing. */
+export type Signing = { passkeys: Passkeys; settings: () => Promise<SigningSettings> };
 
 /**
  * The settings page: which things that need attention show as desktop notifications while the dashboard is open, the
- * browser's permission to show them at all, and light or dark or following the system.
+ * browser's permission to show them at all, and light or dark or following the system. Given `signing`, also the
+ * passkey that signs releases.
  */
 export function Settings({
   notifier,
   ask = askPermission,
   current = permission,
   safariTab = isSafariTab(),
+  signing,
 }: {
   notifier: Notifier;
+  /** Shows the release-signing section. Left out where a passkey would be no use, as in the demo. */
+  signing?: Signing | undefined;
   /** How to ask for the browser's permission, and read it; tests pass their own. */
   ask?: () => Promise<Permission>;
   current?: () => Permission;
@@ -127,6 +137,7 @@ export function Settings({
           <p class="quiet">Kept in this browser. The Workspace view and the review overlay are always dark.</p>
         </div>
       </section>
+      {signing && <PasskeySetup passkeys={signing.passkeys} settings={signing.settings} />}
     </>
   );
 }

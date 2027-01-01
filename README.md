@@ -56,8 +56,8 @@ no list of users: the site sits behind Tinyauth at the reverse proxy, which deci
 
 The relay reads four variables for the sign-in. With none set it runs without sign-in (the endpoints answer 503);
 with some missing or wrong it refuses to start. The fifth is for the webhooks (see "Push") and optional on its own,
-as are the two for Telegram (see "Telegram") and the two for reading GitHub as the app (see "Release runs in the
-relay").
+as are the two for Telegram (see "Telegram"), the two for reading GitHub as the app (see "Release runs in the
+relay") and the two for signed releases (see "Signed releases").
 
 | Variable                   | Value                                                                                                   |
 | -------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -319,6 +319,62 @@ that isn't one, it refuses to start. The key's line breaks may be written as `\n
 OpenBao). With it Octokit (`@octokit/auth-app`) asks GitHub for a token per installation, which lasts an hour, is
 held in memory and is never logged. The app needs no
 permission beyond the ones it has for the page (Actions, Contents, Deployments and Metadata, read).
+
+## Signed releases
+
+A release can be signed with a passkey, so that a runner which builds only what its owner approved (the-max-mix's
+Mac runner, with its `check-signature.sh`) accepts it. OpenSSH has a signature type for browser passkeys
+(`webauthn-sk-ecdsa-sha2-nistp256@openssh.com`), and Git checks SSH signatures by calling OpenSSH: the page has the
+passkey sign an annotated tag's text and packs the answer as the SSH signature Git stores in the tag
+(`web/src/signing/ssh.ts`). The runner only has to have the passkey's public key among its trusted keys.
+
+So far the page can make such a passkey and try it (in Settings). It doesn't sign a release yet: until it does,
+`SIGNED_RELEASES` is read and handed to the page, and changes nothing about how a release is made.
+
+The relay reads two variables for it, and answers `GET /api/signing` with them,
+`{"passkey":"sk-ecdsa-… passkey:…","repos":["owner/name"]}`, or `{"passkey":null,"repos":[]}` with neither set:
+
+| Variable          | Value                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `SIGNING_PASSKEY` | The passkey, as the line the dashboard's settings show for it. Alone, it is there to be tried.        |
+| `SIGNED_RELEASES` | The projects whose releases have to be signed, as `owner/name`, separated by commas. Needs a passkey. |
+
+The line is an OpenSSH `.pub` line: the public key, which names the site the passkey is for, and as its comment the
+passkey's credential ID (`passkey:<base64url>`), which a browser needs to ask for that passkey. None of it is secret,
+and the runner takes the same line. The relay refuses to start with a line that isn't one, with a passkey made on
+another address than `PUBLIC_URL`'s (a passkey only answers on the site it was made for), or with projects and no
+passkey. A page that can't reach the relay, or gets anything but this answer, takes that as a failure and never as
+"nothing is signed".
+
+### Setting up a passkey
+
+Settings has a "Release signing" section (not in the demo, which is on another site, where a passkey would be real
+but useless):
+
+1. **Create a passkey.** The browser asks where to keep it; in iCloud Keychain it is on every Apple device of the
+   account. It is made for this site alone (`github.vorkinn.org`, not the domain above it), as ES256, and only
+   answers after Face ID, Touch ID or the device's passcode. The page then shows its line, with a button to copy it.
+   Nothing trusts the passkey yet.
+2. Set the line as the relay's `SIGNING_PASSKEY` and deploy. Every device's Settings then shows the same passkey.
+3. **Try it**, on each device that should sign. It has the passkey sign the text `dashboard passkey test` and a
+   newline, checks the answer in the browser (that it is this passkey's, for this site, and that the device checked
+   who was there, which OpenSSH itself doesn't insist on) and shows the signature. Nothing is sent anywhere. To check
+   it with OpenSSH as well, save the line as `passkey.pub` and the signature as `test.sig`:
+
+   ```sh
+   printf 'me namespaces="git" %s\n' "$(cat passkey.pub)" > signers
+   printf 'dashboard passkey test\n' | ssh-keygen -Y verify -f signers -I me -n git -s test.sig
+   ```
+
+4. Give the runner the same line, as a `passkey.pub` file for its `setup.sh trust gitlab` (see the-max-mix's
+   `scripts/mac-runner/README.md`).
+
+Creating another passkey asks first: the new one works only once both the relay and the runner have its line, and
+the one before stays in the keychain until it is deleted there.
+
+What this protects is the runner: someone with write access to the repository, or a stolen GitHub token, can't have
+it build their code. It doesn't protect against a changed dashboard, as the passkey's prompt names the site and not
+what is signed; the strict content security policy and Tinyauth in front of the site are the defence there.
 
 ## Reading GitHub
 

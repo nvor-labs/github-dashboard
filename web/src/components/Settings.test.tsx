@@ -111,3 +111,17 @@ test.each([
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+test("shows release signing only where it is given", async () => {
+  render(<Settings notifier={notifier()} current={() => "granted"} />);
+  expect(screen.queryByRole("heading", { name: "Release signing" })).toBeNull();
+  cleanup();
+
+  const signing = {
+    passkeys: { create: vi.fn(), sign: vi.fn() },
+    settings: async () => ({ passkey: undefined, repos: [] }),
+  };
+  render(<Settings notifier={notifier()} current={() => "granted"} signing={signing} />);
+  expect(screen.getByRole("heading", { name: "Release signing" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Create a passkey" })).toBeTruthy();
+});
