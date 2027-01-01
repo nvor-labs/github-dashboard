@@ -24,6 +24,8 @@ function signedIn(call: Call): Response {
       return tokenAnswer("ghu_one");
     case "/api/auth/logout":
       return new Response(null, { status: 204 });
+    case "/api/signing":
+      return Response.json({ passkey: null, repos: [] });
     case "https://api.github.com/user":
       return Response.json({ login: "octocat", avatar_url: "https://avatars.githubusercontent.com/u/583231" });
     default:
@@ -140,6 +142,14 @@ test("says so when GitHub doesn't tell who is signed in", async () => {
   render(<App dashboard={fakeDashboard()} auth={createAuth()} />);
   expect(await screen.findByText("Couldn't load your GitHub account")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+});
+
+test("the demo's settings have no release signing", async () => {
+  stubBackend(signedIn);
+  history.replaceState(null, "", "/#settings");
+  render(<App dashboard={fakeDashboard()} auth={createAuth()} demo />);
+  expect(await screen.findByRole("heading", { name: "Appearance" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Release signing" })).toBeNull();
 });
 
 test("says so when it is the demo", async () => {
@@ -274,6 +284,8 @@ test("the settings page is a link away, and back", async () => {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   expect(await screen.findByRole("heading", { name: "Notifications" })).toBeTruthy();
   expect(screen.queryByText("Somebody's work")).toBeNull();
+  // The relay is asked for the passkey that signs releases; this one has none.
+  expect(await screen.findByRole("button", { name: "Create a passkey" })).toBeTruthy();
 
   history.replaceState(null, "", "/#dashboard");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
