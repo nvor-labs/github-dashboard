@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
-import { afterEach, expect, test } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import { afterEach, expect, test, vi } from "vitest";
 import type { Project } from "../model.ts";
 import { ProjectActions } from "./ProjectList.tsx";
-import { before, fakeRunActions, project } from "./testing.ts";
+import { before, fakeRunActions, project, signedDraft } from "./testing.ts";
 import { Unreleased } from "./Unreleased.tsx";
 
 afterEach(cleanup);
@@ -32,7 +32,7 @@ test("Release works out the tag and releases it at once, without asking", async 
   const actions = withActions([one]);
   fireEvent.click(screen.getByRole("button", { name: "Release octocat/weather-station" }));
   expect(actions.nextRelease).toHaveBeenCalledWith(one);
-  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(one, "v1.3.0"));
+  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(one, { tag: "v1.3.0" }));
   expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   expect((await screen.findByRole("status")).textContent).toBe("Released octocat/weather-station as v1.3.0.");
 });
@@ -75,11 +75,73 @@ test("a project that releases betas has Create beta and Promote to prod, which a
   const actions = withActions([betas]);
   expect(screen.queryByRole("button", { name: /^Release octocat/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Create a beta release of octocat/weather-station" }));
-  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(betas, "v1.3.0"));
+  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(betas, { tag: "v1.3.0" }));
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Promote octocat/weather-station's latest beta to production" }));
   expect(await screen.findByText("Promote octocat/weather-station v1.3.0-beta to production as v1.3.0?")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(actions.promote).toHaveBeenCalledWith(betas, "v1.3.0-beta");
+});
+
+test("a release that has to be signed says what is being signed, and signs it only on Confirm", async () => {
+  const one = project();
+  const actions = fakeRunActions();
+  const draft = signedDraft("v1.3.0");
+  actions.nextRelease.mockResolvedValue(draft);
+  withActions([one], actions);
+  fireEvent.click(screen.getByRole("button", { name: "Release octocat/weather-station" }));
+  // The one place the commit is shown: the passkey's own prompt names only the site.
+  expect(
+    await screen.findByText("Sign v1.3.0 of octocat/weather-station at 1a2b3c4 “Merge pull request #12”?"),
+  ).toBeTruthy();
+  expect(actions.release).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  // Within the click, which the passkey's prompt needs.
+  expect(actions.release).toHaveBeenCalledExactlyOnceWith(one, draft);
+  expect((await screen.findByRole("status")).textContent).toBe("Released octocat/weather-station as v1.3.0.");
+});
+
+test("Create beta asks the same of a beta that has to be signed, and Cancel signs nothing", async () => {
+  const betas = project({ promoteWorkflow: 31, betaReleases: true });
+  const actions = fakeRunActions();
+  const draft = signedDraft();
+  actions.nextRelease.mockResolvedValue(draft);
+  withActions([betas], actions);
+  const create = { name: "Create a beta release of octocat/weather-station" };
+  const question = "Sign v1.3.0-beta of octocat/weather-station at 1a2b3c4 “Merge pull request #12”?";
+  fireEvent.click(screen.getByRole("button", create));
+  expect(await screen.findByText(question)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByText(question)).toBeNull();
+  expect(actions.release).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", create));
+  await screen.findByText(question);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  expect(actions.release).toHaveBeenCalledExactlyOnceWith(betas, draft);
+  expect((await screen.findByRole("status")).textContent).toBe("Created beta octocat/weather-station v1.3.0-beta.");
+});
+
+test("the question about a signature waits half a minute, as the commit has to be read", async () => {
+  vi.useFakeTimers();
+  try {
+    const actions = fakeRunActions();
+    actions.nextRelease.mockResolvedValue(signedDraft());
+    withActions([project()], actions);
+    fireEvent.click(screen.getByRole("button", { name: "Release octocat/weather-station" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29_999);
+    });
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(actions.release).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a project shows how many pull requests wait for a release, linking to the comparison, or that it is up to date", () => {

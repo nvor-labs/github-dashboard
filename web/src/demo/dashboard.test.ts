@@ -417,9 +417,9 @@ test("re-running the failed run's jobs, or one of them, puts them back to queued
 test("a release works out the next tag, then adds the release and a run of it", async () => {
   const dashboard = started("offline");
   const project = byName(data(dashboard), "weather-station");
-  const tag = await acted(runs(dashboard).nextRelease(project));
-  expect(tag).toBe("v2.5.0");
-  await acted(runs(dashboard).release(project, tag));
+  const draft = await acted(runs(dashboard).nextRelease(project));
+  expect(draft).toEqual({ tag: "v2.5.0" });
+  await acted(runs(dashboard).release(project, draft));
   const after = data(dashboard);
   expect(byName(after, "weather-station").latestRelease?.tag).toBe("v2.5.0");
   expect(after.releases.at(-1)).toMatchObject({
@@ -430,7 +430,27 @@ test("a release works out the next tag, then adds the release and a run of it", 
     finishedAt: undefined,
   });
   // A project without a release yet gets its first.
-  expect(await acted(runs(dashboard).nextRelease(byName(after, "recipe-box")))).toBe("v1.0.0");
+  expect(await acted(runs(dashboard).nextRelease(byName(after, "recipe-box")))).toEqual({ tag: "v1.0.0" });
+  dashboard.stop();
+});
+
+test("the project that releases betas shows the question of a signed release, and never a passkey's prompt", async () => {
+  const dashboard = started("offline");
+  const project = byName(data(dashboard), "trail-maps");
+  const draft = await acted(runs(dashboard).nextRelease(project));
+  expect(draft.tag).toBe("v0.10.0-beta");
+  expect(draft.signing).toMatchObject({
+    text: { name: "v0.10.0-beta", tagger: { name: "octocat", email: "583231+octocat@users.noreply.github.com" } },
+    commitTitle: "Cache tiles for offline use (#57)",
+  });
+  expect(draft.signing?.text.commit).toMatch(/^[0-9a-f]{40}$/);
+  // Releasing takes the draft as it is: nothing in the demo signs.
+  const credentials = vi.fn();
+  vi.stubGlobal("navigator", { credentials: { get: credentials, create: credentials } });
+  await acted(runs(dashboard).release(project, draft));
+  vi.unstubAllGlobals();
+  expect(credentials).not.toHaveBeenCalled();
+  expect(byName(data(dashboard), "trail-maps").latestBeta?.tag).toBe("v0.10.0-beta");
   dashboard.stop();
 });
 

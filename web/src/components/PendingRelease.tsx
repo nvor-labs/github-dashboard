@@ -1,20 +1,22 @@
 import { type ComponentChildren, createContext } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { Project, PullRequest } from "../model.ts";
+import type { Project, PullRequest, ReleaseDraft } from "../model.ts";
 import { reasonOf, useActions } from "./actions.tsx";
+import { RunAction, SIGN_MS } from "./RunAction.tsx";
 import "./PendingRelease.css";
 
 type PullKey = Pick<PullRequest, "repo" | "number">;
 
 /**
- * A release this page makes once some pull requests have merged: `waiting` for them, `releasing`, or `done`, with
- * what came of it. It lives in this tab only, and is gone when the tab closes.
+ * A release this page makes once some pull requests have merged: `waiting` for them, `releasing`, `ready` for a
+ * signature that only a person can give, or `done`, with what came of it. It lives in this tab only, and is gone when
+ * the tab closes.
  */
 type Pending = {
   project: Project;
   pulls: PullKey[];
   merged: string[];
-  state: "waiting" | "releasing" | "done";
+  state: "waiting" | "releasing" | "ready" | "done";
   said?: string;
   failed?: boolean;
 };
@@ -24,6 +26,8 @@ type PendingApi = {
   of(repo: string): Pending | undefined;
   set(project: Project, pulls: PullKey[]): void;
   cancel(repo: string): void;
+  /** The release that was ready to sign has been made: says so in its place. */
+  finish(repo: string, said: string): void;
 };
 
 const PendingContext = createContext<PendingApi | undefined>(undefined);
@@ -39,6 +43,9 @@ function label(pull: PullKey, project: string): string {
  * Keeps this tab's pending releases. Whenever a pull request one waits for leaves the open ones, it asks GitHub
  * whether it merged; once all have, it releases the project with the Release button's action (the next minor). One
  * that closed without merging cancels the release.
+ *
+ * A release whose tag has to be signed isn't made here: the passkey only answers to a person who has just clicked,
+ * and nobody may be there when the last pull request merges. It becomes `ready`, and waits for its Sign button.
  */
 export function PendingProvider({ pulls, children }: { pulls: PullRequest[]; children: ComponentChildren }) {
   const actions = useActions();
@@ -58,9 +65,14 @@ export function PendingProvider({ pulls, children }: { pulls: PullRequest[]; chi
     if (!runs) return;
     update(one.project.repo, { state: "releasing" });
     try {
-      const tag = await runs.nextRelease(one.project);
-      await runs.release(one.project, tag);
-      update(one.project.repo, { state: "done", said: `Released ${tag}.` });
+      const draft = await runs.nextRelease(one.project);
+      if (draft.signing) {
+        // Only to learn that it is signed: Sign works it out again, as the branch may have moved on by then.
+        update(one.project.repo, { state: "ready" });
+        return;
+      }
+      await runs.release(one.project, draft);
+      update(one.project.repo, { state: "done", said: `Released ${draft.tag}.` });
     } catch (error) {
       update(one.project.repo, { state: "done", failed: true, said: `Release failed: ${reasonOf(error)}` });
     }
@@ -107,6 +119,7 @@ export function PendingProvider({ pulls, children }: { pulls: PullRequest[]; chi
       all.current.delete(repo);
       redraw((n) => n + 1);
     },
+    finish: (repo, said) => update(repo, { state: "done", said }),
   };
   return <PendingContext.Provider value={api}>{children}</PendingContext.Provider>;
 }
@@ -114,13 +127,55 @@ export function PendingProvider({ pulls, children }: { pulls: PullRequest[]; chi
 /**
  * Beside Release: "Release after merge…", which picks the pull requests to wait for; while it waits, what for, with
  * Cancel; once done, what came of it.
+ *
+ * A release that has to be signed waits, once everything has merged, with a Sign button: the Release button's
+ * action over again, which works the release out afresh, asks with `ask` what is being signed, and has the passkey
+ * asked on Confirm.
  */
-export function ReleaseAfterMerge({ project }: { project: Project }) {
+export function ReleaseAfterMerge({
+  project,
+  ask,
+}: {
+  project: Project;
+  /** The question before a signature, as the Release button asks it; undefined for a release that isn't signed. */
+  ask: (draft: ReleaseDraft) => string | undefined;
+}) {
   const pending = useContext(PendingContext);
   const actions = useActions();
   const [open, setOpen] = useState(false);
   if (!pending || !actions?.runs || !actions.pulls?.merged) return null;
+  const runs = actions.runs;
   const one = pending.of(project.repo);
+  if (one?.state === "ready") {
+    return (
+      <span class="pending-release">
+        <span class="pending-words">Merged. Ready to sign.</span>
+        <RunAction<ReleaseDraft>
+          label="Sign"
+          name={`Sign the release of ${project.repo}`}
+          title={`Sign and publish the next release of ${project.repo} with the passkey, now that its pull requests have merged`}
+          busy={`Releasing ${project.name}…`}
+          primary
+          prepare={() => runs.nextRelease(project)}
+          ask={ask}
+          askMs={SIGN_MS}
+          run={async (draft) => {
+            await runs.release(project, draft);
+            pending.finish(project.repo, `Released ${draft.tag}.`);
+            return `Released ${draft.tag}.`;
+          }}
+        />
+        <button
+          type="button"
+          class="action"
+          aria-label={`Cancel the release of ${project.name} after merge`}
+          onClick={() => pending.cancel(project.repo)}
+        >
+          Cancel
+        </button>
+      </span>
+    );
+  }
   if (one?.state === "waiting" || one?.state === "releasing") {
     return (
       <span class="pending-release">
