@@ -1,8 +1,30 @@
 import { nextTag } from "../github/run_actions.ts";
-import type { DashboardData, Job, Project, ReleaseRun, RunActions } from "../model.ts";
+import type { DashboardData, Job, Project, ReleaseDraft, ReleaseRun, RunActions } from "../model.ts";
 
 /** The one sample action that fails, so that the preview shows how a failure looks: releasing garden-sensors. */
 export const FAILING_PROJECT = "garden-sensors";
+
+/**
+ * What the demo's one signed release would sign: a made-up commit of the project that releases betas, so that the
+ * preview shows the question that comes before a signature. The passkey and the challenge are empty, and nothing
+ * asks a passkey for anything.
+ */
+function signedDraft(tag: string): ReleaseDraft {
+  return {
+    tag,
+    signing: {
+      text: {
+        name: tag,
+        commit: "5d3f9a1c7e2b4086a1c9d5e3f7b2a4c6e8d0f1b3",
+        tagger: { name: "octocat", email: "583231+octocat@users.noreply.github.com" },
+        at: Math.floor(Date.now() / 1000),
+      },
+      commitTitle: "Cache tiles for offline use (#57)",
+      passkey: { credentialId: new Uint8Array(), point: new Uint8Array(), rpId: "" },
+      challenge: new Uint8Array(),
+    },
+  };
+}
 
 /** What the demo's actions did to the sample data. The data is drawn anew from the script each time, then this. */
 export type DemoEdits = {
@@ -199,10 +221,12 @@ export function createDemoRunActions(
         if (project.name === FAILING_PROJECT) {
           throw new Error(`Tag ${tag} already exists. Resolve it on GitHub before releasing.`);
         }
-        return tag;
+        // The one project that releases betas signs them, as far as the preview goes.
+        return project.betaReleases ? signedDraft(tag) : { tag };
       }),
 
-    release: (project, tag) =>
+    // Whatever the draft says of signing, nothing is signed here: the preview never opens a passkey's prompt.
+    release: (project, { tag }) =>
       act(() => {
         // A beta is a pre-release: the latest release stays the stable one.
         if (project.betaReleases) {

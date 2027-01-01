@@ -8,6 +8,7 @@ import type {
   Notice,
   Project,
   PullRequest,
+  ReleaseDraft,
   ReleaseRun,
   RunActions,
 } from "../model.ts";
@@ -18,11 +19,29 @@ export function fakeRunActions() {
     review: vi.fn(async (_run: ReleaseRun, _approval: Approval, _verdict: "approved" | "rejected") => {}),
     rerunFailed: vi.fn(async (_run: ReleaseRun) => {}),
     rerunJob: vi.fn(async (_run: ReleaseRun, _job: Job) => {}),
-    nextRelease: vi.fn(async (_project: Project) => "v1.3.0"),
-    release: vi.fn(async (_project: Project, _tag: string) => {}),
+    nextRelease: vi.fn(async (_project: Project): Promise<ReleaseDraft> => ({ tag: "v1.3.0" })),
+    release: vi.fn(async (_project: Project, _draft: ReleaseDraft) => {}),
     nextPromotion: vi.fn(async (_project: Project) => "v1.3.0-beta"),
     promote: vi.fn(async (_project: Project, _tag: string) => {}),
   } satisfies RunActions;
+}
+
+/** The draft of a release whose tag has to be signed: of a made-up commit, with a passkey that is only bytes. */
+export function signedDraft(tag = "v1.3.0-beta"): ReleaseDraft {
+  return {
+    tag,
+    signing: {
+      text: {
+        name: tag,
+        commit: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+        tagger: { name: "octocat", email: "1+octocat@users.noreply.github.com" },
+        at: 1_798_837_200,
+      },
+      commitTitle: "Merge pull request #12",
+      passkey: { credentialId: new Uint8Array([1]), point: new Uint8Array(65), rpId: "github.vorkinn.org" },
+      challenge: new Uint8Array([2]),
+    },
+  };
 }
 
 /** The moment the tests' data is dated from. */

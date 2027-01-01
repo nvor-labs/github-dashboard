@@ -176,3 +176,67 @@ test("an action that ends after its button went away changes nothing", async () 
   expect(errors).not.toHaveBeenCalled();
   errors.mockRestore();
 });
+
+test("an undefined question goes straight on", async () => {
+  const run = vi.fn(async (prepared: string) => `Released ${prepared}.`);
+  render(
+    <RunAction<string>
+      label="Release"
+      busy="Releasing…"
+      prepare={async () => "v1.3.0"}
+      ask={() => undefined}
+      run={run}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Release" }));
+  await flush();
+  expect(run).toHaveBeenCalledWith("v1.3.0");
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Released v1.3.0.");
+});
+
+test("the question stays as long as it is told to", async () => {
+  const run = vi.fn(async () => "done");
+  render(<RunAction label="Sign" busy="Signing…" ask={() => "Sign v1.3.0-beta?"} askMs={30_000} run={run} />);
+  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000 - 1);
+  });
+  // Long past the usual few seconds.
+  expect(CONFIRM_MS).toBeLessThan(30_000 - 1);
+  expect(screen.getByText("Sign v1.3.0-beta?")).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(screen.queryByText("Sign v1.3.0-beta?")).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+});
+
+test("Confirm runs the action within the click", async () => {
+  const draft = later<string>();
+  let clicking = false;
+  const during: boolean[] = [];
+  const run = vi.fn(async (_prepared: string) => {
+    during.push(clicking);
+    return "Signed.";
+  });
+  render(
+    <RunAction<string>
+      label="Sign"
+      busy="Signing…"
+      prepare={() => draft.promise}
+      ask={(prepared) => `Sign ${prepared}?`}
+      run={run}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
+  draft.resolve("v1.3.0-beta");
+  await flush();
+  // A passkey's prompt only shows for a click that is still being handled: nothing may be waited for before `run`.
+  clicking = true;
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  clicking = false;
+  expect(run).toHaveBeenCalledExactlyOnceWith("v1.3.0-beta");
+  expect(during).toEqual([true]);
+  await flush();
+});

@@ -89,7 +89,7 @@ test("releases the selected project from its header", async () => {
   const header = screen.getByRole("link", { name: "Open on GitHub" }).parentElement;
   expect(header).toBeTruthy();
   fireEvent.click(within(header as HTMLElement).getByRole("button", { name: /Release .*weather-station/ }));
-  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(project(), "v1.3.0"));
+  await waitFor(() => expect(actions.release).toHaveBeenCalledWith(project(), { tag: "v1.3.0" }));
 });
 
 test("shows honest job inspection and log links, and who an approval waits for", () => {

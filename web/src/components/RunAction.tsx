@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 /** How long a question waits for its answer before it goes away by itself, as if cancelled. */
 export const CONFIRM_MS = 6000;
+/**
+ * How long a question about a signature waits. Reading a commit's title takes longer than a yes or no, and that
+ * question is the only place the commit is shown: the passkey's own prompt names the site and nothing else.
+ */
+export const SIGN_MS = 30_000;
 /** How long what an action did stays in place of its button, by which time the data shows it. */
 export const DONE_MS = 15_000;
 
@@ -23,9 +28,17 @@ export type RunActionProps<T> = {
   secondary?: boolean;
   /** Works out what the action is about before asking, such as the release's tag. */
   prepare?: () => Promise<T>;
-  /** Asks before acting, in place of the button: the question, given what `prepare` found. Without it, no asking. */
-  ask?: (prepared: T) => string;
-  /** Does it, and says what was done. Fails with an `Error` whose message is for the user. */
+  /**
+   * Asks before acting, in place of the button: the question, given what `prepare` found. Without it, or when it
+   * gives undefined, there is no asking.
+   */
+  ask?: (prepared: T) => string | undefined;
+  /** How long the question waits for its answer. Left out, `CONFIRM_MS`. */
+  askMs?: number;
+  /**
+   * Does it, and says what was done. Fails with an `Error` whose message is for the user. After a question it is
+   * called within the click on Confirm, before anything is waited for, so it can open a prompt that needs a click.
+   */
   run: (prepared: T) => Promise<string>;
   /** Where to say what came of it, in place of next to the button: for a button with little room around it. */
   onNotice?: (notice: Notice | undefined) => void;
@@ -45,7 +58,7 @@ type Phase<T> =
  * next to it, or where `onNotice` puts it.
  */
 export function RunAction<T = undefined>(props: RunActionProps<T>) {
-  const { label, name, title, busy, primary, secondary, prepare, ask, run, onNotice } = props;
+  const { label, name, title, busy, primary, secondary, prepare, ask, askMs = CONFIRM_MS, run, onNotice } = props;
   const [phase, setPhase] = useState<Phase<T>>({ name: "idle" });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
@@ -99,8 +112,9 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
         return;
       }
     }
-    if (ask) {
-      enter({ name: "asking", prepared, question: ask(prepared) }, { ms: CONFIRM_MS, next: { name: "idle" } });
+    const question = ask?.(prepared);
+    if (question !== undefined) {
+      enter({ name: "asking", prepared, question }, { ms: askMs, next: { name: "idle" } });
     } else {
       await go(prepared);
     }
