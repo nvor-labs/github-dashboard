@@ -58,12 +58,13 @@ export function releaseView(project: Project): string {
  * passkey's prompt from a click that is still being handled, so nothing may be waited for between the press and the
  * prompt: the draft (the tag, the commit, the challenge) is prepared when the button is shown, which is when its
  * menu opens, and again whenever the page's view of the project changes (`releaseView`) and after each press. Until
- * it is ready the button can't be pressed. What it will sign is said next to it (the tag, the repository, the commit
- * and the first line of its message), since the passkey's prompt names the site and nothing of this.
+ * it is ready the button can't be pressed. The button looks as any release button does: what it will sign (the tag,
+ * the repository, the commit and the first line of its message) is said to screen readers only, as its description.
  *
  * Where it isn't known in time that the project signs (the relay hadn't answered yet, or preparing failed), the press
- * prepares the draft as for any release, and then only shows it: signing takes another press, which the passkey's
- * prompt needs anyway. `signed` says that the project is known to sign, so the relay needn't be asked first.
+ * prepares the draft as for any release, the button saying "Checking…" meanwhile, and then the button is ready:
+ * signing takes another press, as the first click is long over by then and the passkey's prompt needs one that
+ * isn't. `signed` says that the project is known to sign, so the relay needn't be asked first.
  */
 export function ReleaseAction({
   project,
@@ -162,9 +163,9 @@ export function ReleaseAction({
   return (
     <>
       {ready && (
-        <span class="signing-what" id={id}>
-          Signs <span class="tag">{ready.tag}</span> of {project.repo} at <code>{commit}</code> “
-          {ready.signing.commitTitle}”
+        // For screen readers only: the button reads as it always did, and shows nothing of this.
+        <span class="visually-hidden" id={id}>
+          Signs {ready.tag} of {project.repo} at {commit} “{ready.signing.commitTitle}”
         </span>
       )}
       {found.name === "failed" && (
@@ -215,7 +216,7 @@ export function ReleaseAction({
           }}
           run={async ({ draft, view: preparedFor }) => {
             if (draft.signing) {
-              // Signed after all, and the click is long over: show what would be signed, and wait for a press.
+              // Signed after all, and the click is long over: the draft is ready now, and waits for a press.
               // Unless the page's view of the project changed meanwhile: then it is being prepared afresh already.
               signs.current = true;
               if (preparedFor === shown.current.view) {

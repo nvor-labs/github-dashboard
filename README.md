@@ -281,8 +281,8 @@ input instead releases betas first, and gets two other buttons:
 
 Nothing is set per project: the relay reads the input names from `promote.yml` with the rest of the workflow files.
 
-In a project whose releases are signed (see "Signed releases"), Release and Create beta say beside them what they
-sign, the tag and the commit, and a press opens the passkey's prompt at once, with no question first. "Release after
+In a project whose releases are signed (see "Signed releases"), Release and Create beta look as they do
+anywhere else, and a press opens the passkey's prompt at once, with no question first. "Release after
 merge" then doesn't release by itself once the pull requests have merged: it waits for a signature, with a Sign
 button.
 
@@ -341,9 +341,10 @@ tap and a tag GitHub makes. For a project in the list, Release and Create beta w
    the head of the default branch, and who is signed in. Until that is ready the button can't be pressed and says
    "Checking…". A relay that can't be reached stops the release: nothing is ever released unsigned for want of an
    answer.
-2. Beside the button it says what a press signs:
-   `Signs v1.3.0-beta of owner/name at 1a2b3c4 “Merge pull request #12”`. This is the only place the commit is
-   shown: the passkey's own prompt names the site, not what is signed.
+2. The button looks as it does for any project: nothing on the page says what a press signs, and the passkey's own
+   prompt names the site only. What is signed is always the next minor version, at the head of the default branch as
+   it was read in step 1. Screen readers hear it as the button's description:
+   `Signs v1.3.0-beta of owner/name at 1a2b3c4 “Merge pull request #12”`.
 3. Pressing the button opens the passkey's prompt (Face ID, Touch ID), straight from that click and before anything
    else is asked of anyone, as Safari wants: it opens the prompt only from a click that is still being handled, which
    is why everything was read in step 1. There is no question and no Confirm in between. Cancelling the prompt, or
@@ -352,8 +353,8 @@ tap and a tag GitHub makes. For a project in the list, Release and Create beta w
    then its name. In between it compares the hash the tag must have with the one GitHub answers, and stops if they
    differ ("GitHub changed the signed tag…"), since a tag stored differently has a signature that no longer holds.
    Such a tag has no name, so nothing sees it.
-5. It publishes the release as always. GitHub uses the tag that exists, so what is released is the commit named
-   beside the button, also when the default branch has moved on since. If publishing fails now, the message says
+5. It publishes the release as always. GitHub uses the tag that exists, so what is released is the commit read
+   in step 1, also when the default branch has moved on since. If publishing fails now, the message says
    that the tag is signed and pushed: the tag has started the project's workflows, and releasing again would only
    find the tag taken. Publish the release from the tag on GitHub.
 
@@ -363,12 +364,12 @@ signed: the button waits until the new reading is there. A tag that was taken in
 the signature ("The next release is … now"), as GitHub is asked again then.
 
 If the page doesn't know in time that the project signs (the relay hadn't answered when the button was pressed, or
-the reading failed and says why beside the button), the press does the reading and then only shows what would be
-signed. Signing takes another press, as by then the first click is over.
+the reading failed and says why beside the button), the press does the reading, with the button saying "Checking…",
+and then the button is ready. Signing takes another press, as by then the first click is over.
 
 The tag is signed as the signed-in user, with GitHub's no-reply address (`<id>+<login>@users.noreply.github.com`).
 "Release after merge" can't sign by itself, as a passkey only answers to a person: once the pull requests have
-merged it says "Merged. Ready to sign." and waits with a Sign button, which says what it signs and signs on its one
+merged it says "Merged. Ready to sign." and waits with a Sign button, which signs on its one
 press, as in steps 1 to 3.
 
 The stable tag of a project that releases betas is not signed here: its `promote.yml` makes that tag itself.

@@ -130,8 +130,8 @@ export function PendingProvider({ pulls, children }: { pulls: PullRequest[]; chi
  * Cancel; once done, what came of it.
  *
  * A release that has to be signed waits, once everything has merged, with a Sign button: the Release button's
- * action over again (`ReleaseAction`), which prepares the release afresh whenever it is shown, says beside it what
- * is being signed, and has the passkey asked on the one press.
+ * action over again (`ReleaseAction`), which prepares the release afresh whenever it is shown, tells screen readers
+ * what is being signed, and has the passkey asked on the one press.
  */
 export function ReleaseAfterMerge({ project }: { project: Project }) {
   const pending = useContext(PendingContext);

@@ -163,7 +163,7 @@ test("the page on the demo has actions that work on the sample data, and one tha
   unmount();
 });
 
-test("the page on the demo signs a beta on the one press, with what it signs beside the button and no real passkey", async () => {
+test("the page on the demo signs a beta on the one press, with no line about what it signs and no real passkey", async () => {
   globalThis.fetch = vi.fn();
   const credentials = vi.fn();
   vi.stubGlobal("navigator", { ...navigator, credentials: { get: credentials, create: credentials } });
@@ -180,9 +180,13 @@ test("the page on the demo signs a beta on the one press, with what it signs bes
   // Opening the controls prepares the beta: until that is ready the button waits.
   await waitFor(() => expect(create().disabled).toBe(true));
   await waitFor(() => expect(create().disabled).toBe(false), { timeout: 3000 });
-  expect(document.getElementById(create().getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+  // What it signs is there for screen readers, as the button's description, and not to be seen.
+  const described = document.getElementById(create().getAttribute("aria-describedby") ?? "");
+  expect(described?.textContent).toBe(
     "Signs v0.10.0-beta of octocat/trail-maps at 5d3f9a1 “Cache tiles for offline use (#57)”",
   );
+  expect(described?.className).toBe("visually-hidden");
+  expect(controls.queryByText(/Signs/, { ignore: ".visually-hidden" })).toBeNull();
   fireEvent.click(create());
   expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   // Released, so the controls fold away; and nothing asked a passkey for anything.

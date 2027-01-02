@@ -95,9 +95,17 @@ function signing(draft = signedDraft()) {
   return actions;
 }
 
-/** What the button says it signs: the text it is described by. */
-const signs = (button: HTMLElement) =>
-  document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent ?? undefined;
+/**
+ * What the button tells screen readers it signs: the text it is described by, which is there once the draft is
+ * ready. It must be one that isn't seen.
+ */
+const signs = (button: HTMLElement) => {
+  const described = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+  if (described) {
+    expect(described.className).toBe("visually-hidden");
+  }
+  return described?.textContent ?? undefined;
+};
 
 /** A promise the test settles by hand. */
 function later<T>() {
@@ -126,15 +134,16 @@ test("a project that isn't signed is asked about only once its button is pressed
   expect(actions.nextRelease).toHaveBeenCalledOnce();
 });
 
-test("a signed release says what it signs before the press, and signs within that one click", async () => {
+test("a signed release signs within its one click, and shows no line about what it signs", async () => {
   const one = project();
   const draft = signedDraft("v1.3.0");
   const actions = signing(draft);
   withActions([one], actions);
-  // Shown with the button, without a press: the passkey's own prompt names only the site.
+  // For screen readers only, as the button's description. Nothing to see says it.
   await waitFor(() =>
     expect(signs(button(RELEASE))).toBe("Signs v1.3.0 of octocat/weather-station at 1a2b3c4 “Merge pull request #12”"),
   );
+  expect(screen.queryByText(/Signs/, { ignore: ".visually-hidden" })).toBeNull();
   expect(actions.release).not.toHaveBeenCalled();
 
   let clicking = false;
@@ -272,8 +281,9 @@ test("a signed release that can't be prepared says why, and a press tries again 
     "Tag v1.3.0 already exists. Resolve it on GitHub before releasing.",
   );
   expect(signs(button(RELEASE))).toBeUndefined();
-  // The press prepares it, which takes a moment: too late for a passkey's prompt, so it only shows what is ready.
+  // The press prepares it, which takes a moment: too late for a passkey's prompt, so the button is only made ready.
   fireEvent.click(button(RELEASE));
+  expect(screen.getByRole("button", { name: "Checking…" })).toBeTruthy();
   await waitFor(() => expect(signs(button(RELEASE))).toContain("Signs v1.3.0-beta of"));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(actions.release).not.toHaveBeenCalled();
@@ -300,7 +310,11 @@ test("a press before the relay has said that the project signs prepares the rele
   actions.signsReleases.mockReturnValue(answer.promise);
   withActions([project()], actions);
   fireEvent.click(button(RELEASE));
+  // It says "Checking…" while it prepares, and is then the button again, ready for the press that signs.
+  expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
   await waitFor(() => expect(signs(button(RELEASE))).toContain("Signs v1.3.0 of"));
+  expect(button(RELEASE).disabled).toBe(false);
+  expect(button(RELEASE).textContent).toBe("Release");
   expect(actions.release).not.toHaveBeenCalled();
   expect(screen.queryByRole("status")).toBeNull();
   fireEvent.click(button(RELEASE));
