@@ -18,6 +18,7 @@ export const REJECTED_COMMENT = "Rejected from the GitHub dashboard.";
 type RawRun = { id: number; status: string | null; conclusion: string | null };
 type RawJob = { id: number; run_id: number; status: string; conclusion: string | null };
 type RawRelease = { tag_name: string; draft: boolean };
+type RawRef = { ref: string };
 type RawWorkflow = { id: number; path: string; state: string };
 
 /** What signing a release takes: what the relay says of it, and the browser's passkeys. */
@@ -144,12 +145,15 @@ export function createRunActions(
         if (signed && !settings.passkey) {
           throw new ActionError("This project's releases are signed, but the relay has no passkey.");
         }
-        const { tag } = await planRelease(api, project);
+        const planned = planRelease(api, project);
         if (!signed || !settings.passkey) {
-          return { tag };
+          return { tag: (await planned).tag };
         }
-        // Everything the signature needs is read now, so that the passkey can be asked straight from a click.
-        return { tag, signing: await draftTag(api, project.repo, { name: tag }, settings.passkey, now()) };
+        // Everything the signature needs is read now, so that the passkey can be asked straight from a click: the
+        // commit and the user at the same time as the tag, as neither waits for the other.
+        const name = planned.then((plan) => plan.tag);
+        const signing = await draftTag(api, project.repo, { name }, settings.passkey, now());
+        return { tag: signing.text.name, signing };
       });
     },
 
@@ -260,16 +264,53 @@ function wordsOf(error: unknown, otherwise: string): string {
   return error instanceof Error && error.message ? error.message : otherwise;
 }
 
-/** The tag the project's next release gets, after checking that no tag of that name exists already. */
+const TAG_REF = "refs/tags/";
+/** How many of the highest version tags are asked whether they are released, before every release is read instead. */
+const PROBES = 5;
+
+/**
+ * The tag the project's next release gets (the next minor after its highest published release, as `nextTag` says),
+ * after checking that no tag of that name exists already.
+ *
+ * It reads the names of the repository's tags, which GitHub gives in one small answer however many there are, and
+ * not the releases, which come a hundred to a request with their notes: hundreds of releases took seconds. A
+ * published release always has its tag, so the highest published release is the highest version tag that has one:
+ * the tags are asked in turn, from the highest, and the first is nearly always it.
+ */
 async function planRelease(api: Api, project: Project): Promise<{ previous: string | undefined; tag: string }> {
-  const releases = (await api.list<RawRelease>(`repos/${project.repo}/releases`)).filter((one) => !one.draft);
-  const next = nextTag(releases.map((one) => one.tag_name));
+  const refs = (await gone(api.list<RawRef>(`repos/${project.repo}/git/matching-refs/tags/`))) ?? [];
+  const tags = refs.flatMap((one) => (one.ref.startsWith(TAG_REF) ? [one.ref.slice(TAG_REF.length)] : []));
+  const next = nextTag(await releasedTags(api, project, tags));
   const plan = project.betaReleases ? { ...next, tag: `${next.tag}-beta` } : next;
   // A tag left over from somewhere else may point at an older commit, which the release would then be of.
-  if (await gone(api.get(`repos/${project.repo}/git/ref/tags/${encodeURIComponent(plan.tag)}`))) {
+  if (tags.includes(plan.tag)) {
     throw new ActionError(`Tag ${plan.tag} already exists. Resolve it on GitHub before releasing.`);
   }
   return plan;
+}
+
+/**
+ * The tags of published releases that `nextTag` needs: the highest version among `tags` that is one, alone. When
+ * none of the highest few is (a repository with no release yet, or with tags that were never released), every
+ * release's tag, read the slow way.
+ */
+async function releasedTags(api: Api, project: Project, tags: string[]): Promise<string[]> {
+  let left = tags.filter((tag) => SEMVER.test(tag));
+  for (let probe = 0; probe < PROBES && left.length > 0; probe++) {
+    const highest = nextTag(left).previous;
+    if (highest === undefined) {
+      break;
+    }
+    const release = await gone(
+      api.get<RawRelease>(`repos/${project.repo}/releases/tags/${encodeURIComponent(highest)}`),
+    );
+    if (release && !release.draft) {
+      return [highest];
+    }
+    left = left.filter((tag) => tag !== highest);
+  }
+  const releases = await api.list<RawRelease>(`repos/${project.repo}/releases`);
+  return releases.filter((one) => !one.draft).map((one) => one.tag_name);
 }
 
 /** What `reading` read, or undefined if GitHub answered 404. */
