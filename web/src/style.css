@@ -1286,21 +1286,6 @@ button.secondary {
   font-weight: 600;
 }
 
-/*
- * What a signed release's button signs, beside it before it is pressed: the tag and the commit. The passkey's own
- * prompt names the site and nothing of this.
- */
-.signing-what {
-  color: var(--quiet);
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
-}
-
-.signing-what .tag,
-.signing-what code {
-  color: var(--text);
-}
-
 .action-note,
 .action-done,
 .action-problem {

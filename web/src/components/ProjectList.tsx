@@ -12,8 +12,8 @@ import { RunAction } from "./RunAction.tsx";
  * A project that releases betas (`betaReleases`) has Create beta, which publishes the next minor version as a beta
  * (v1.3.0-beta) at once, and Promote to prod, which asks, naming its newest beta, then starts Promote with it.
  *
- * In a project whose releases are signed, Release and Create beta say beside them what they sign (the tag and the
- * commit), and a press asks the passkey at once, with no question first: see `ReleaseAction`.
+ * In a project whose releases are signed, Release and Create beta look the same, tell screen readers what they sign
+ * (the tag and the commit), and a press asks the passkey at once, with no question first: see `ReleaseAction`.
  */
 export function ProjectActions({
   project,

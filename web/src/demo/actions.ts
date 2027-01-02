@@ -6,7 +6,7 @@ export const FAILING_PROJECT = "garden-sensors";
 
 /**
  * What the demo's one signed release would sign: a made-up commit of the project that releases betas, so that the
- * preview shows what a signed release's button says it signs. The passkey and the challenge are empty, and nothing
+ * preview shows a signed release's button, which signs on its one press. The passkey and the challenge are empty, and nothing
  * asks a passkey for anything.
  */
 function signedDraft(tag: string): ReleaseDraft {

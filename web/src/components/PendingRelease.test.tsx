@@ -63,7 +63,7 @@ test("Cancel stops it waiting", () => {
 
 const SIGN = { name: "Sign the release of octocat/weather-station" };
 const sign = () => screen.getByRole("button", SIGN) as HTMLButtonElement;
-/** What the button says it signs: the text it is described by. */
+/** What the button tells screen readers it signs: the text it is described by, once the draft is ready. */
 const signs = (button: HTMLElement) =>
   document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent ?? undefined;
 
@@ -75,11 +75,12 @@ test("a signed release waits for its signature, and Sign signs it on its one pre
   show([]);
   // Nobody may be there when the last one merges, and a passkey only answers to a person: it waits.
   expect(await screen.findByText("Merged. Ready to sign.")).toBeTruthy();
-  // The release is prepared afresh for the button, which says what it signs before it is pressed.
+  // The release is prepared afresh for the button before it is pressed. Only screen readers are told what it signs.
   await waitFor(() =>
     expect(signs(sign())).toBe("Signs v1.3.0-beta of octocat/weather-station at 1a2b3c4 “Merge pull request #12”"),
   );
   expect(runs.nextRelease).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Signs/, { ignore: ".visually-hidden" })).toBeNull();
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(runs.release).not.toHaveBeenCalled();
 
