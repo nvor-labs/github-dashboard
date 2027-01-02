@@ -13,12 +13,13 @@ import type {
   RunActions,
 } from "../model.ts";
 
-/** Run actions that do nothing but record what they were asked. */
+/** Run actions that do nothing but record what they were asked. No project's releases are signed. */
 export function fakeRunActions() {
   return {
     review: vi.fn(async (_run: ReleaseRun, _approval: Approval, _verdict: "approved" | "rejected") => {}),
     rerunFailed: vi.fn(async (_run: ReleaseRun) => {}),
     rerunJob: vi.fn(async (_run: ReleaseRun, _job: Job) => {}),
+    signsReleases: vi.fn(async (_project: Project) => false),
     nextRelease: vi.fn(async (_project: Project): Promise<ReleaseDraft> => ({ tag: "v1.3.0" })),
     release: vi.fn(async (_project: Project, _draft: ReleaseDraft) => {}),
     nextPromotion: vi.fn(async (_project: Project) => "v1.3.0-beta"),

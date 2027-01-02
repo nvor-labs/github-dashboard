@@ -434,9 +434,12 @@ test("a release works out the next tag, then adds the release and a run of it", 
   dashboard.stop();
 });
 
-test("the project that releases betas shows the question of a signed release, and never a passkey's prompt", async () => {
+test("the project that releases betas shows what a signed release signs, and never a passkey's prompt", async () => {
   const dashboard = started("offline");
   const project = byName(data(dashboard), "trail-maps");
+  // It alone signs, so its button alone says what it signs, before it is pressed.
+  expect(await runs(dashboard).signsReleases(project)).toBe(true);
+  expect(await runs(dashboard).signsReleases(byName(data(dashboard), "weather-station"))).toBe(false);
   const draft = await acted(runs(dashboard).nextRelease(project));
   expect(draft.tag).toBe("v0.10.0-beta");
   expect(draft.signing).toMatchObject({

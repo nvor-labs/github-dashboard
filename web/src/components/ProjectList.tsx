@@ -1,19 +1,8 @@
 import { stableOf } from "../github/run_actions.ts";
-import { type Project, promoteTag, type ReleaseDraft, type RunActions } from "../model.ts";
+import { type Project, promoteTag, type RunActions } from "../model.ts";
 import { ReleaseAfterMerge } from "./PendingRelease.tsx";
-import { RunAction, SIGN_MS } from "./RunAction.tsx";
-
-/**
- * What to ask before a release whose tag has to be signed, or undefined for one that isn't signed, which isn't asked
- * about. It names the commit: the passkey's own prompt (Face ID, Touch ID) shows the site and nothing of what is
- * signed, so this is where the person sees it. Confirm then opens that prompt.
- */
-export function signQuestion(project: Project, draft: ReleaseDraft): string | undefined {
-  const { signing } = draft;
-  return signing
-    ? `Sign ${draft.tag} of ${project.repo} at ${signing.text.commit.slice(0, 7)} “${signing.commitTitle}”?`
-    : undefined;
-}
+import { ReleaseAction } from "./ReleaseAction.tsx";
+import { RunAction } from "./RunAction.tsx";
 
 /**
  * Release, which publishes the next minor version at once, and Promote, which starts the project's Promote workflow
@@ -23,8 +12,8 @@ export function signQuestion(project: Project, draft: ReleaseDraft): string | un
  * A project that releases betas (`betaReleases`) has Create beta, which publishes the next minor version as a beta
  * (v1.3.0-beta) at once, and Promote to prod, which asks, naming its newest beta, then starts Promote with it.
  *
- * In a project whose releases are signed, Release and Create beta ask first as well (`signQuestion`), and the
- * passkey is asked on Confirm.
+ * In a project whose releases are signed, Release and Create beta say beside them what they sign (the tag and the
+ * commit), and a press asks the passkey at once, with no question first: see `ReleaseAction`.
  */
 export function ProjectActions({
   project,
@@ -41,21 +30,17 @@ export function ProjectActions({
   const promote = promoteTag(project);
   return (
     <>
-      <RunAction<ReleaseDraft>
+      <ReleaseAction
+        project={project}
+        runs={actions}
         label="Release"
         name={`Release ${project.repo}`}
         title={`Publish the next minor release of ${project.repo}'s default branch, with notes GitHub writes`}
         busy={`Releasing ${project.name}…`}
-        prepare={() => actions.nextRelease(project)}
-        ask={(draft) => signQuestion(project, draft)}
-        askMs={SIGN_MS}
-        run={async (draft) => {
-          await actions.release(project, draft);
-          onStarted?.();
-          return `Released ${project.repo} as ${draft.tag}.`;
-        }}
+        said={(tag) => `Released ${project.repo} as ${tag}.`}
+        onReleased={() => onStarted?.()}
       />
-      <ReleaseAfterMerge project={project} ask={(draft) => signQuestion(project, draft)} />
+      <ReleaseAfterMerge project={project} />
       {promote && (
         <RunAction
           label={`Promote ${promote}`}
@@ -85,21 +70,17 @@ function BetaActions({
 }) {
   return (
     <>
-      <RunAction<ReleaseDraft>
+      <ReleaseAction
+        project={project}
+        runs={actions}
         label="Create beta"
         name={`Create a beta release of ${project.repo}`}
         title={`Publish the next minor version of ${project.repo}'s default branch as a beta pre-release, such as v1.3.0-beta`}
         busy={`Creating beta of ${project.name}…`}
-        prepare={() => actions.nextRelease(project)}
-        ask={(draft) => signQuestion(project, draft)}
-        askMs={SIGN_MS}
-        run={async (draft) => {
-          await actions.release(project, draft);
-          onStarted?.();
-          return `Created beta ${project.repo} ${draft.tag}.`;
-        }}
+        said={(tag) => `Created beta ${project.repo} ${tag}.`}
+        onReleased={() => onStarted?.()}
       />
-      <ReleaseAfterMerge project={project} ask={(draft) => signQuestion(project, draft)} />
+      <ReleaseAfterMerge project={project} />
       {project.promoteWorkflow !== undefined && (
         <RunAction<string>
           label="Promote to prod"

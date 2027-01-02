@@ -2,11 +2,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 /** How long a question waits for its answer before it goes away by itself, as if cancelled. */
 export const CONFIRM_MS = 6000;
-/**
- * How long a question about a signature waits. Reading a commit's title takes longer than a yes or no, and that
- * question is the only place the commit is shown: the passkey's own prompt names the site and nothing else.
- */
-export const SIGN_MS = 30_000;
 /** How long what an action did stays in place of its button, by which time the data shows it. */
 export const DONE_MS = 15_000;
 
@@ -26,6 +21,13 @@ export type RunActionProps<T> = {
   primary?: boolean;
   /** A quieter button, for the less likely choice next to a main one. */
   secondary?: boolean;
+  /** The id of an element that says more about what the button acts on, such as what it signs. */
+  describedBy?: string;
+  /**
+   * What the button acts on is still being worked out by whoever holds it: the button is there but can't be pressed,
+   * and says "Checking…". What came of the last press stays next to it meanwhile.
+   */
+  waiting?: boolean;
   /** Works out what the action is about before asking, such as the release's tag. */
   prepare?: () => Promise<T>;
   /**
@@ -33,13 +35,13 @@ export type RunActionProps<T> = {
    * gives undefined, there is no asking.
    */
   ask?: (prepared: T) => string | undefined;
-  /** How long the question waits for its answer. Left out, `CONFIRM_MS`. */
-  askMs?: number;
   /**
-   * Does it, and says what was done. Fails with an `Error` whose message is for the user. After a question it is
-   * called within the click on Confirm, before anything is waited for, so it can open a prompt that needs a click.
+   * Does it, and says what was done, or undefined when there is nothing to say and the button just comes back. Fails
+   * with an `Error` whose message is for the user. Without `prepare` and a question it is called within the click on
+   * the button, and after a question within the click on Confirm: before anything is waited for, so it can open a
+   * prompt that needs a click, such as a passkey's.
    */
-  run: (prepared: T) => Promise<string>;
+  run: (prepared: T) => Promise<string | undefined>;
   /** Where to say what came of it, in place of next to the button: for a button with little room around it. */
   onNotice?: (notice: Notice | undefined) => void;
 };
@@ -58,7 +60,7 @@ type Phase<T> =
  * next to it, or where `onNotice` puts it.
  */
 export function RunAction<T = undefined>(props: RunActionProps<T>) {
-  const { label, name, title, busy, primary, secondary, prepare, ask, askMs = CONFIRM_MS, run, onNotice } = props;
+  const { label, name, title, busy, primary, secondary, describedBy, waiting, prepare, ask, run, onNotice } = props;
   const [phase, setPhase] = useState<Phase<T>>({ name: "idle" });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
@@ -101,6 +103,9 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
   }
 
   async function start(): Promise<void> {
+    if (waiting) {
+      return;
+    }
     restoreFocus.current = document.activeElement === trigger.current;
     let prepared = undefined as T;
     if (prepare) {
@@ -114,7 +119,7 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
     }
     const question = ask?.(prepared);
     if (question !== undefined) {
-      enter({ name: "asking", prepared, question }, { ms: askMs, next: { name: "idle" } });
+      enter({ name: "asking", prepared, question }, { ms: CONFIRM_MS, next: { name: "idle" } });
     } else {
       await go(prepared);
     }
@@ -124,7 +129,11 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
     enter({ name: "busy" });
     try {
       const said = await run(prepared);
-      enter({ name: "done", said }, { ms: DONE_MS, next: { name: "idle" } });
+      if (said === undefined) {
+        enter({ name: "idle" });
+      } else {
+        enter({ name: "done", said }, { ms: DONE_MS, next: { name: "idle" } });
+      }
     } catch (error) {
       enter({ name: "failed", problem: words(error) });
     }
@@ -170,9 +179,11 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
             ref={trigger}
             {...(name ? { "aria-label": name } : {})}
             {...(title ? { title } : {})}
+            {...(describedBy ? { "aria-describedby": describedBy } : {})}
+            {...(waiting ? { disabled: true, "aria-busy": "true" } : {})}
             onClick={() => void start()}
           >
-            {label}
+            {waiting ? "Checking…" : label}
           </button>
           {phase.name === "failed" && !onNotice && (
             <span class="action-problem" role="alert">
@@ -184,7 +195,8 @@ export function RunAction<T = undefined>(props: RunActionProps<T>) {
   }
 }
 
-function words(error: unknown): string {
+/** Why something didn't work, in the words of its `Error`, which are for the user. */
+export function words(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
     : "That didn't work. Check GitHub before trying again.";

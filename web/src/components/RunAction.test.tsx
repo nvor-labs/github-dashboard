@@ -195,23 +195,6 @@ test("an undefined question goes straight on", async () => {
   expect(screen.getByRole("status").textContent).toBe("Released v1.3.0.");
 });
 
-test("the question stays as long as it is told to", async () => {
-  const run = vi.fn(async () => "done");
-  render(<RunAction label="Sign" busy="Signing…" ask={() => "Sign v1.3.0-beta?"} askMs={30_000} run={run} />);
-  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(30_000 - 1);
-  });
-  // Long past the usual few seconds.
-  expect(CONFIRM_MS).toBeLessThan(30_000 - 1);
-  expect(screen.getByText("Sign v1.3.0-beta?")).toBeTruthy();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1);
-  });
-  expect(screen.queryByText("Sign v1.3.0-beta?")).toBeNull();
-  expect(run).not.toHaveBeenCalled();
-});
-
 test("Confirm runs the action within the click", async () => {
   const draft = later<string>();
   let clicking = false;
@@ -239,4 +222,70 @@ test("Confirm runs the action within the click", async () => {
   expect(run).toHaveBeenCalledExactlyOnceWith("v1.3.0-beta");
   expect(during).toEqual([true]);
   await flush();
+});
+
+test("without a question the action runs within the click on the button itself", async () => {
+  let clicking = false;
+  const during: boolean[] = [];
+  const run = vi.fn(async () => {
+    during.push(clicking);
+    return "Signed.";
+  });
+  render(<RunAction label="Sign" busy="Signing…" run={run} />);
+  // A passkey's prompt only shows for a click that is still being handled: nothing may be waited for before `run`.
+  clicking = true;
+  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
+  clicking = false;
+  expect(during).toEqual([true]);
+  await flush();
+});
+
+test("a button that waits for what it acts on can't be pressed, and says so", async () => {
+  const run = vi.fn(async () => "Signed.");
+  const { rerender } = render(<RunAction label="Sign" name="Sign the release" busy="Signing…" waiting run={run} />);
+  const waiting = screen.getByRole("button", { name: "Sign the release" }) as HTMLButtonElement;
+  expect(waiting.disabled).toBe(true);
+  expect(waiting.getAttribute("aria-busy")).toBe("true");
+  expect(waiting.textContent).toBe("Checking…");
+  fireEvent.click(waiting);
+  await flush();
+  expect(run).not.toHaveBeenCalled();
+
+  rerender(<RunAction label="Sign" name="Sign the release" busy="Signing…" waiting={false} run={run} />);
+  const ready = screen.getByRole("button", { name: "Sign the release" }) as HTMLButtonElement;
+  expect(ready.disabled).toBe(false);
+  expect(ready.textContent).toBe("Sign");
+  fireEvent.click(ready);
+  expect(run).toHaveBeenCalledOnce();
+  await flush();
+});
+
+test("why the last press failed stays next to a button that waits again", async () => {
+  const run = vi.fn(async (): Promise<string> => {
+    throw new Error("Signing was cancelled or ran out of time.");
+  });
+  const { rerender } = render(<RunAction label="Sign" busy="Signing…" run={run} />);
+  fireEvent.click(screen.getByRole("button", { name: "Sign" }));
+  await flush();
+  rerender(<RunAction label="Sign" busy="Signing…" waiting run={run} />);
+  expect(screen.getByRole("alert").textContent).toBe("Signing was cancelled or ran out of time.");
+  expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("an action with nothing to say gives the button back", async () => {
+  render(<RunAction label="Release" busy="Releasing…" run={async () => undefined} />);
+  fireEvent.click(screen.getByRole("button", { name: "Release" }));
+  await flush();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect((screen.getByRole("button", { name: "Release" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("the button points at what says more about it", () => {
+  render(
+    <>
+      <span id="what">Signs v1.3.0-beta</span>
+      <RunAction label="Sign" busy="Signing…" describedBy="what" run={async () => "Signed."} />
+    </>,
+  );
+  expect(screen.getByRole("button", { name: "Sign" }).getAttribute("aria-describedby")).toBe("what");
 });
