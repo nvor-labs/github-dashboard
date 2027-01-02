@@ -17,11 +17,12 @@ const LOGIN = /^[\w[\]-]+$/;
  * An annotated tag, ready for its signature: of `tag.commit`, or else the head of the default branch as it is now.
  * The commit is fixed here, so what the person is asked about is what gets signed, whatever the branch does next.
  * The tagger is the signed-in user with GitHub's no-reply address, never a real one. `now` is in milliseconds.
+ * The tag's name may still be on its way: the commit and the user are read meanwhile, not after it.
  */
 export async function draftTag(
   api: Api,
   repo: string,
-  tag: { name: string; commit?: string },
+  tag: { name: string | Promise<string>; commit?: string },
   passkey: Passkey,
   now: number,
 ): Promise<TagDraft> {
@@ -32,7 +33,8 @@ export async function draftTag(
     }
     return branch;
   }
-  const [commit, user] = await Promise.all([
+  const [name, commit, user] = await Promise.all([
+    tag.name,
     (async () => api.get<RawCommit>(`repos/${repo}/commits/${encodeURIComponent(tag.commit ?? (await head()))}`))(),
     api.get<RawUser>("user"),
   ]);
@@ -47,7 +49,7 @@ export async function draftTag(
     throw new ActionError("GitHub didn't say which commit to sign, or who is signed in.");
   }
   const text: TagText = {
-    name: tag.name,
+    name,
     commit: commit.sha,
     tagger: { name: user.login, email: `${user.id}+${user.login}@users.noreply.github.com` },
     at: Math.floor(now / 1000),

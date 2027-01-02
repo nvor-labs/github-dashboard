@@ -222,28 +222,116 @@ test("with releases but none a version, the next one isn't known", () => {
 });
 
 const RELEASES = `repos/${REPO}/releases`;
-const releaseRoutes = (more: Record<string, unknown> = {}) => ({
-  [`GET ${RELEASES}`]: [
-    { tag_name: "v1.2.3", draft: false },
-    { tag_name: "v1.9.0", draft: true },
-    { tag_name: "v1.0.0", draft: false },
-  ],
+const TAGS = `repos/${REPO}/git/matching-refs/tags/`;
+type Released = { tag_name: string; draft: boolean };
+
+/**
+ * What GitHub answers about these releases: the list of them, each published one by its tag, and the names of the
+ * repository's tags, which are those of the published releases and `unreleased`, tags that have no release.
+ */
+const github = (releases: Released[], unreleased: string[] = []): Record<string, unknown> => {
+  const published = releases.filter((one) => !one.draft);
+  return {
+    [`GET ${RELEASES}`]: releases,
+    ...Object.fromEntries(published.map((one) => [`GET ${RELEASES}/tags/${one.tag_name}`, one])),
+    [`GET ${TAGS}`]: [...published.map((one) => one.tag_name), ...unreleased].map((tag) => ({
+      ref: `refs/tags/${tag}`,
+    })),
+  };
+};
+
+const releaseRoutes = (more: Record<string, unknown> = {}, unreleased: string[] = []) => ({
+  ...github(
+    [
+      { tag_name: "v1.2.3", draft: false },
+      { tag_name: "v1.9.0", draft: true },
+      { tag_name: "v1.0.0", draft: false },
+    ],
+    unreleased,
+  ),
   [`POST ${RELEASES}`]: { id: 1, tag_name: "v1.3.0" },
   ...more,
 });
 
+const requests = (asked: Sent[]) => asked.map((one) => `${one.method} ${one.path}`);
+
 test("the next release is the next minor of the published ones, unless that tag exists", async () => {
   const { actions, asked } = setUp(releaseRoutes());
-  // A draft doesn't count.
+  // A draft doesn't count. The tags' names and one release are read, and not every release.
   expect(await actions.nextRelease(project())).toEqual({ tag: "v1.3.0" });
-  expect(asked.map((one) => `${one.method} ${one.path}`)).toEqual([
-    `GET ${RELEASES}?per_page=100`,
-    `GET repos/${REPO}/git/ref/tags/v1.3.0`,
-  ]);
+  expect(requests(asked)).toEqual([`GET ${TAGS}?per_page=100`, `GET ${RELEASES}/tags/v1.2.3`]);
 
-  const taken = setUp(releaseRoutes({ [`GET repos/${REPO}/git/ref/tags/v1.3.0`]: { ref: "refs/tags/v1.3.0" } }));
+  const taken = setUp(releaseRoutes({}, ["v1.3.0"]));
   await expect(taken.actions.nextRelease(project())).rejects.toThrow(
     "Tag v1.3.0 already exists. Resolve it on GitHub before releasing.",
+  );
+  // The existing tag is seen among the names already read: no request is made for it alone.
+  expect(requests(taken.asked)).toEqual([
+    `GET ${TAGS}?per_page=100`,
+    `GET ${RELEASES}/tags/v1.3.0`,
+    `GET ${RELEASES}/tags/v1.2.3`,
+  ]);
+});
+
+test("a repository with hundreds of releases is asked for its tags' names and its highest release, and no more", async () => {
+  // v1.0.0 to v1.399.0, oldest first as GitHub lists tags, which is not by version: v1.99.0 comes after v1.100.0.
+  const many = Array.from({ length: 400 }, (_, minor) => ({ tag_name: `v1.${minor}.0`, draft: false }));
+  const routes = { ...github(many), [`POST ${RELEASES}`]: { id: 1 } };
+  const { actions, asked, sent } = setUp(routes);
+  expect(await actions.nextRelease(project())).toEqual({ tag: "v1.400.0" });
+  expect(requests(asked)).toEqual([`GET ${TAGS}?per_page=100`, `GET ${RELEASES}/tags/v1.399.0`]);
+  // Releasing plans the same way again, and writes what it always wrote.
+  await actions.release(project(), { tag: "v1.400.0" });
+  expect(requests(asked).filter((one) => one.startsWith(`GET ${RELEASES}?`))).toEqual([]);
+  expect(sent()).toEqual([
+    {
+      method: "POST",
+      path: RELEASES,
+      body: { tag_name: "v1.400.0", generate_release_notes: true, draft: false, prerelease: false },
+    },
+  ]);
+});
+
+test("tags that have no release don't count for the next one, whatever their version", async () => {
+  // Someone pushed v1.5.0 and v7.0.0 without releasing them; `approve/…` and `nightly` are no versions.
+  const { actions, asked } = setUp(releaseRoutes({}, ["v7.0.0", "v1.5.0", "approve/1a2b3c4d5e6f", "nightly"]));
+  expect(await actions.nextRelease(project())).toEqual({ tag: "v1.3.0" });
+  // Asked from the highest version down, until one is a published release.
+  expect(requests(asked)).toEqual([
+    `GET ${TAGS}?per_page=100`,
+    `GET ${RELEASES}/tags/v7.0.0`,
+    `GET ${RELEASES}/tags/v1.5.0`,
+    `GET ${RELEASES}/tags/v1.2.3`,
+  ]);
+});
+
+test("a tag whose release is still a draft doesn't count either", async () => {
+  const routes = releaseRoutes({ [`GET ${RELEASES}/tags/v1.9.0`]: { tag_name: "v1.9.0", draft: true } }, ["v1.9.0"]);
+  expect(await setUp(routes).actions.nextRelease(project())).toEqual({ tag: "v1.3.0" });
+});
+
+test("with many tags that were never released, every release is read instead, as it used to be", async () => {
+  const unreleased = ["v9.0.0", "v8.0.0", "v7.0.0", "v6.0.0", "v5.0.0", "v4.0.0"];
+  const { actions, asked } = setUp(releaseRoutes({}, unreleased));
+  expect(await actions.nextRelease(project())).toEqual({ tag: "v1.3.0" });
+  expect(requests(asked)).toEqual([
+    `GET ${TAGS}?per_page=100`,
+    ...unreleased.slice(0, 5).map((tag) => `GET ${RELEASES}/tags/${tag}`),
+    `GET ${RELEASES}?per_page=100`,
+  ]);
+});
+
+test("a repository without a tag gets its first release, and one whose releases are no versions is refused", async () => {
+  const none = setUp({
+    ...github([]),
+    [`GET ${TAGS}`]: () => Response.json({ message: "Not Found" }, { status: 404 }),
+  });
+  expect(await none.actions.nextRelease(project())).toEqual({ tag: "v1.0.0" });
+  expect(requests(none.asked)).toEqual([`GET ${TAGS}?per_page=100`, `GET ${RELEASES}?per_page=100`]);
+
+  const rolling = setUp(github([{ tag_name: "nightly", draft: false }]));
+  await expect(rolling.actions.nextRelease(project())).rejects.toThrow(
+    "No release has a version tag such as v1.19.0, so the next one isn't known.",
   );
 });
 
@@ -264,7 +352,7 @@ test("releasing checks again and publishes in one call, leaving the branch and t
 });
 
 test("the first release is published the same way", async () => {
-  const { actions, sent } = setUp(releaseRoutes({ [`GET ${RELEASES}`]: [] }));
+  const { actions, sent } = setUp({ ...github([]), [`POST ${RELEASES}`]: { id: 1, tag_name: "v1.0.0" } });
   await actions.release(project(), { tag: "v1.0.0" });
   expect(sent()[0]?.body).toEqual({
     tag_name: "v1.0.0",
@@ -349,16 +437,15 @@ test.each([
 
 const beta = project({ promoteWorkflow: 31, betaReleases: true });
 const betaRoutes = (more: Record<string, unknown> = {}) => ({
-  [`GET ${RELEASES}`]: [
+  ...github([
     { tag_name: "beta", draft: false },
     { tag_name: "v2.93.0-beta", draft: false },
     { tag_name: "v2.92.1", draft: false },
     { tag_name: "v2.92.1-beta", draft: false },
     { tag_name: "v2.91.0", draft: false },
-  ],
+  ]),
   [`POST ${RELEASES}`]: { id: 1, tag_name: "v2.94.0-beta" },
   [`GET repos/${REPO}/actions/workflows/31`]: { id: 31, path: PROMOTE_WORKFLOW, state: "active" },
-  [`GET ${RELEASES}/tags/v2.93.0-beta`]: { tag_name: "v2.93.0-beta" },
   [`GET repos/${REPO}`]: { default_branch: "main" },
   [`POST repos/${REPO}/actions/workflows/31/dispatches`]: () => new Response(null, { status: 204 }),
   ...more,
@@ -368,7 +455,7 @@ test("a project that releases betas creates the next minor as a beta pre-release
   const { actions, sent, asked } = setUp(betaRoutes());
   // Above every version, betas too; the rolling `beta` release is no version.
   expect(await actions.nextRelease(beta)).toEqual({ tag: "v2.94.0-beta" });
-  expect(asked.at(-1)?.path).toBe(`repos/${REPO}/git/ref/tags/v2.94.0-beta`);
+  expect(requests(asked)).toEqual([`GET ${TAGS}?per_page=100`, `GET ${RELEASES}/tags/v2.93.0-beta`]);
   await actions.release(beta, { tag: "v2.94.0-beta" });
   expect(sent()).toEqual([
     {
@@ -446,6 +533,19 @@ test("a signed project's next release is drafted with everything its signature n
   });
   // Only read so far: the passkey is asked once the person has agreed.
   expect(asked.every((one) => one.method === "GET")).toBe(true);
+  // The commit and the user are asked for while the tag is still being worked out, not after it.
+  const order = requests(asked);
+  expect([...order].sort()).toEqual(
+    [
+      `GET ${TAGS}?per_page=100`,
+      `GET ${RELEASES}/tags/v2.93.0-beta`,
+      `GET repos/${REPO}`,
+      `GET repos/${REPO}/commits/main`,
+      "GET user",
+    ].sort(),
+  );
+  expect(order.indexOf("GET user")).toBeLessThan(order.indexOf(`GET ${RELEASES}/tags/v2.93.0-beta`));
+  expect(order.indexOf(`GET repos/${REPO}`)).toBeLessThan(order.indexOf(`GET ${RELEASES}/tags/v2.93.0-beta`));
   expect(sign).not.toHaveBeenCalled();
 });
 
@@ -533,9 +633,20 @@ test("a tag taken while signing is refused", async () => {
   const routes = signedRoutes();
   const { actions, sent } = setUp(routes, signs);
   const draft = await drafted(actions);
-  routes[`GET ${RELEASES}`] = [{ tag_name: "v2.94.0-beta", draft: false }];
+  Object.assign(routes, github([{ tag_name: "v2.94.0-beta", draft: false }]));
   await expect(actions.release(beta, draft)).rejects.toThrow(
     "The next release is v2.95.0-beta now, not v2.94.0-beta. Refresh the dashboard.",
+  );
+  expect(sent()).toEqual([]);
+});
+
+test("a tag of that name pushed while signing, with no release, is refused too", async () => {
+  const routes = signedRoutes();
+  const { actions, sent } = setUp(routes, signs);
+  const draft = await drafted(actions);
+  (routes[`GET ${TAGS}`] as { ref: string }[]).push({ ref: "refs/tags/v2.94.0-beta" });
+  await expect(actions.release(beta, draft)).rejects.toThrow(
+    "Tag v2.94.0-beta already exists. Resolve it on GitHub before releasing.",
   );
   expect(sent()).toEqual([]);
 });
