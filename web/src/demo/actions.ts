@@ -6,7 +6,7 @@ export const FAILING_PROJECT = "garden-sensors";
 
 /**
  * What the demo's one signed release would sign: a made-up commit of the project that releases betas, so that the
- * preview shows the question that comes before a signature. The passkey and the challenge are empty, and nothing
+ * preview shows what a signed release's button says it signs. The passkey and the challenge are empty, and nothing
  * asks a passkey for anything.
  */
 function signedDraft(tag: string): ReleaseDraft {
@@ -213,6 +213,9 @@ export function createDemoRunActions(
         edits.rerun.set(run.id, { at: Date.now(), job: job.id });
       }),
 
+    // The one project that releases betas signs them, as far as the preview goes.
+    signsReleases: async (project) => project.betaReleases,
+
     nextRelease: (project) =>
       act(() => {
         const latest = edits.betas.get(project.repo) ?? project.latestRelease?.tag;
@@ -221,7 +224,6 @@ export function createDemoRunActions(
         if (project.name === FAILING_PROJECT) {
           throw new Error(`Tag ${tag} already exists. Resolve it on GitHub before releasing.`);
         }
-        // The one project that releases betas signs them, as far as the preview goes.
         return project.betaReleases ? signedDraft(tag) : { tag };
       }),
 

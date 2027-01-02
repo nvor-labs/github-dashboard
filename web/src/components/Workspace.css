@@ -501,6 +501,17 @@ body:has(.workspace) {
   line-height: 1.4;
 }
 
+/* What a signed release signs has the drawer's width to itself, over the buttons. */
+.workspace-release-actions .signing-what {
+  flex: 1 1 100%;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.workspace-release-actions .signing-what .tag {
+  font-size: 0.72rem;
+}
+
 .workspace-repo-pending {
   display: none;
 }

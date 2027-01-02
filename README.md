@@ -281,9 +281,10 @@ input instead releases betas first, and gets two other buttons:
 
 Nothing is set per project: the relay reads the input names from `promote.yml` with the rest of the workflow files.
 
-In a project whose releases are signed (see "Signed releases"), Release and Create beta ask first, naming the tag and
-the commit, and sign the tag with the passkey on Confirm. "Release after merge" then doesn't release by itself once
-the pull requests have merged: it waits for a signature, with a Sign button.
+In a project whose releases are signed (see "Signed releases"), Release and Create beta say beside them what they
+sign, the tag and the commit, and a press opens the passkey's prompt at once, with no question first. "Release after
+merge" then doesn't release by itself once the pull requests have merged: it waits for a signature, with a Sign
+button.
 
 ### Release runs in the relay
 
@@ -335,26 +336,40 @@ passkey sign an annotated tag's text and packs the answer as the SSH signature G
 Only the projects in the relay's `SIGNED_RELEASES` are signed. Every other project is released as before, with one
 tap and a tag GitHub makes. For a project in the list, Release and Create beta work like this:
 
-1. The page asks the relay whether the project signs, then reads from GitHub what the tag needs: the next version,
-   the commit at the head of the default branch, and who is signed in. A relay that can't be reached stops the
-   release here: nothing is ever released unsigned for want of an answer.
-2. It asks, in place of the button and for half a minute:
-   `Sign v1.3.0-beta of owner/name at 1a2b3c4 “Merge pull request #12”?` This is the only place the commit is shown:
-   the passkey's own prompt names the site, not what is signed.
-3. Confirm opens the passkey's prompt (Face ID, Touch ID), straight from the click and before anything else is
-   asked of anyone, as Safari wants. Cancelling it, or letting it run out, writes nothing to GitHub.
+1. When the button is shown (its release controls open in the sidebar, or the project's page opens), the page asks
+   the relay whether the project signs, then reads from GitHub what the tag needs: the next version, the commit at
+   the head of the default branch, and who is signed in. Until that is ready the button can't be pressed and says
+   "Checking…". A relay that can't be reached stops the release: nothing is ever released unsigned for want of an
+   answer.
+2. Beside the button it says what a press signs:
+   `Signs v1.3.0-beta of owner/name at 1a2b3c4 “Merge pull request #12”`. This is the only place the commit is
+   shown: the passkey's own prompt names the site, not what is signed.
+3. Pressing the button opens the passkey's prompt (Face ID, Touch ID), straight from that click and before anything
+   else is asked of anyone, as Safari wants: it opens the prompt only from a click that is still being handled, which
+   is why everything was read in step 1. There is no question and no Confirm in between. Cancelling the prompt, or
+   letting it run out, writes nothing to GitHub, and the button is there to press again.
 4. The page creates the annotated tag through GitHub's API (`web/src/github/signed_tag.ts`): the tag itself, and
    then its name. In between it compares the hash the tag must have with the one GitHub answers, and stops if they
    differ ("GitHub changed the signed tag…"), since a tag stored differently has a signature that no longer holds.
    Such a tag has no name, so nothing sees it.
-5. It publishes the release as always. GitHub uses the tag that exists, so what is released is the commit named in
-   the question, also when the default branch has moved on since. If publishing fails now, the message says that the
-   tag is signed and pushed: the tag has started the project's workflows, and releasing again would only find the
-   tag taken. Publish the release from the tag on GitHub.
+5. It publishes the release as always. GitHub uses the tag that exists, so what is released is the commit named
+   beside the button, also when the default branch has moved on since. If publishing fails now, the message says
+   that the tag is signed and pushed: the tag has started the project's workflows, and releasing again would only
+   find the tag taken. Publish the release from the tag on GitHub.
+
+What was read in step 1 is read again each time the button is shown, whenever the page's view of the project changes
+(a push, a new release or beta), and after every press, whatever came of it. What was read for an older view is never
+signed: the button waits until the new reading is there. A tag that was taken in the meantime is still refused after
+the signature ("The next release is … now"), as GitHub is asked again then.
+
+If the page doesn't know in time that the project signs (the relay hadn't answered when the button was pressed, or
+the reading failed and says why beside the button), the press does the reading and then only shows what would be
+signed. Signing takes another press, as by then the first click is over.
 
 The tag is signed as the signed-in user, with GitHub's no-reply address (`<id>+<login>@users.noreply.github.com`).
 "Release after merge" can't sign by itself, as a passkey only answers to a person: once the pull requests have
-merged it says "Merged. Ready to sign." and waits with a Sign button, which asks as in step 2.
+merged it says "Merged. Ready to sign." and waits with a Sign button, which says what it signs and signs on its one
+press, as in steps 1 to 3.
 
 The stable tag of a project that releases betas is not signed here: its `promote.yml` makes that tag itself.
 

@@ -363,9 +363,15 @@ export type RunActions = {
   /** Re-runs one failed or cancelled job of a finished run, with the jobs that need it. */
   rerunJob(run: ReleaseRun, job: Job): Promise<void>;
   /**
+   * Whether the project's releases are signed, as the relay says, asking GitHub nothing. Fails when the relay can't
+   * say. The page asks when it shows a release button: a signed release has to be worked out before the button is
+   * pressed, and any other only once it is.
+   */
+  signsReleases(project: Project): Promise<boolean>;
+  /**
    * What the project's next release would be, once it is known that no such tag exists yet. For a project whose
    * releases are signed, everything the signature needs is read here, so that nothing is left to wait for between
-   * the person's click and the passkey's prompt.
+   * the person's click and the passkey's prompt: the page asks for it before the button can be pressed.
    */
   nextRelease(project: Project): Promise<ReleaseDraft>;
   /**

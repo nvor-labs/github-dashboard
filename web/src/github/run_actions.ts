@@ -132,6 +132,10 @@ export function createRunActions(
       });
     },
 
+    signsReleases(project) {
+      return worded<boolean>(async () => signs(await signingSettings(), project));
+    },
+
     nextRelease(project) {
       return worded<ReleaseDraft>(async () => {
         // First of all: without the relay's answer nothing is known, and nothing is asked of GitHub.
@@ -165,7 +169,7 @@ export function createRunActions(
           throw new ActionError("This project's releases are signed. Refresh the dashboard and release again.");
         }
         const plan = await planRelease(api, project);
-        // Someone released in the meantime: the tag the user agreed to is no longer the next one.
+        // Someone released in the meantime: the tag the user saw is no longer the next one.
         if (plan.tag !== tag) {
           throw new ActionError(`The next release is ${plan.tag} now, not ${tag}. Refresh the dashboard.`);
         }

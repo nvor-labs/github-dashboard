@@ -4,7 +4,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { PullActions, PullRequest } from "../model.ts";
 import { ActionsContext } from "./actions.tsx";
 import { PendingProvider, ReleaseAfterMerge } from "./PendingRelease.tsx";
-import { signQuestion } from "./ProjectList.tsx";
 import { fakeRunActions, project, pull, signedDraft } from "./testing.ts";
 
 afterEach(cleanup);
@@ -18,7 +17,7 @@ function setUp(merged: (pull: Pick<PullRequest, "repo" | "number">) => Promise<b
   const view = (open: PullRequest[]) => (
     <ActionsContext.Provider value={{ runs, pulls }}>
       <PendingProvider pulls={open}>
-        <ReleaseAfterMerge project={APP} ask={(draft) => signQuestion(APP, draft)} />
+        <ReleaseAfterMerge project={APP} />
       </PendingProvider>
     </ActionsContext.Provider>
   );
@@ -62,7 +61,13 @@ test("Cancel stops it waiting", () => {
   expect(screen.getByRole("button", { name: "Release after merge…" })).toBeTruthy();
 });
 
-test("a signed release waits for its signature", async () => {
+const SIGN = { name: "Sign the release of octocat/weather-station" };
+const sign = () => screen.getByRole("button", SIGN) as HTMLButtonElement;
+/** What the button says it signs: the text it is described by. */
+const signs = (button: HTMLElement) =>
+  document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent ?? undefined;
+
+test("a signed release waits for its signature, and Sign signs it on its one press", async () => {
   const runs = fakeRunActions();
   const draft = signedDraft();
   runs.nextRelease.mockResolvedValue(draft);
@@ -70,22 +75,48 @@ test("a signed release waits for its signature", async () => {
   show([]);
   // Nobody may be there when the last one merges, and a passkey only answers to a person: it waits.
   expect(await screen.findByText("Merged. Ready to sign.")).toBeTruthy();
+  // The release is prepared afresh for the button, which says what it signs before it is pressed.
+  await waitFor(() =>
+    expect(signs(sign())).toBe("Signs v1.3.0-beta of octocat/weather-station at 1a2b3c4 “Merge pull request #12”"),
+  );
+  expect(runs.nextRelease).toHaveBeenCalledTimes(2);
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(runs.release).not.toHaveBeenCalled();
 
-  // Sign works the release out afresh, as the Release button does, and asks what is being signed.
-  const drafts = runs.nextRelease.mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: "Sign the release of octocat/weather-station" }));
-  expect(
-    await screen.findByText("Sign v1.3.0-beta of octocat/weather-station at 1a2b3c4 “Merge pull request #12”?"),
-  ).toBeTruthy();
-  expect(runs.nextRelease).toHaveBeenCalledTimes(drafts + 1);
-  expect(runs.release).not.toHaveBeenCalled();
-
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  let clicking = false;
+  const during: boolean[] = [];
+  runs.release.mockImplementationOnce(async () => {
+    during.push(clicking);
+  });
+  clicking = true;
+  fireEvent.click(sign());
+  clicking = false;
+  // Within the click, which the passkey's prompt needs, and with no question in between.
   expect(runs.release).toHaveBeenCalledExactlyOnceWith(APP, draft);
+  expect(during).toEqual([true]);
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Released v1.3.0-beta."));
   expect(screen.queryByText("Merged. Ready to sign.")).toBeNull();
+});
+
+test("Sign can't be pressed before what it signs is ready", async () => {
+  const runs = fakeRunActions();
+  runs.nextRelease.mockResolvedValueOnce(signedDraft());
+  let ready: (draft: ReturnType<typeof signedDraft>) => void = () => {};
+  runs.nextRelease.mockReturnValueOnce(
+    new Promise((resolve) => {
+      ready = resolve;
+    }),
+  );
+  const { show } = setUp(async () => true, runs);
+  show([]);
+  await screen.findByText("Merged. Ready to sign.");
+  expect(sign().disabled).toBe(true);
+  fireEvent.click(sign());
+  expect(runs.release).not.toHaveBeenCalled();
+  ready(signedDraft());
+  await waitFor(() => expect(sign().disabled).toBe(false));
+  expect(runs.release).not.toHaveBeenCalled();
 });
 
 test("a signature that was cancelled leaves the release ready to sign again", async () => {
@@ -95,9 +126,11 @@ test("a signature that was cancelled leaves the release ready to sign again", as
   const { show } = setUp(async () => true, runs);
   show([]);
   await screen.findByText("Merged. Ready to sign.");
-  fireEvent.click(screen.getByRole("button", { name: "Sign the release of octocat/weather-station" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(sign().disabled).toBe(false));
+  fireEvent.click(sign());
   expect((await screen.findByRole("alert")).textContent).toBe("Signing was cancelled or ran out of time.");
   expect(screen.getByText("Merged. Ready to sign.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Sign the release of octocat/weather-station" })).toBeTruthy();
+  await waitFor(() => expect(sign().disabled).toBe(false));
+  fireEvent.click(sign());
+  expect(runs.release).toHaveBeenCalledTimes(2);
 });

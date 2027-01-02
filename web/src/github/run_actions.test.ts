@@ -540,6 +540,21 @@ test("a tag taken while signing is refused", async () => {
   expect(sent()).toEqual([]);
 });
 
+test("whether a project signs is the relay's to say, and GitHub is asked nothing for it", async () => {
+  const { actions, asked } = setUp(signedRoutes(), signs);
+  expect(await actions.signsReleases(beta)).toBe(true);
+  // GitHub's names ignore case.
+  expect(await actions.signsReleases(project({ repo: REPO.toUpperCase() }))).toBe(true);
+  expect(await actions.signsReleases(project({ repo: "octocat/other", name: "other" }))).toBe(false);
+  expect(await setUp(releaseRoutes()).actions.signsReleases(project())).toBe(false);
+  expect(asked).toEqual([]);
+  const unreachable = setUp(signedRoutes(), async () => {
+    throw new Error(UNREACHABLE);
+  });
+  await expect(unreachable.actions.signsReleases(beta)).rejects.toThrow(UNREACHABLE);
+  expect(unreachable.asked).toEqual([]);
+});
+
 test("a relay that doesn't answer stops the release", async () => {
   const unreachable = async () => {
     throw new Error(UNREACHABLE);
